@@ -97,6 +97,7 @@ const checks = {
     assert.equal(cfg.get("pollIntervalSeconds"), 60);
     assert.equal(cfg.get("showWeekly"), false, "the bar shows the 5-hour session alone unless asked");
     assert.equal(cfg.get("showResetTime"), false, "the bar shows the usage without its reset time unless asked");
+    assert.equal(cfg.get("resetTimeFormat"), "timeLeft", "a reset is shown as the time left unless asked");
     assert.equal(cfg.get("refreshExpiredToken"), false, "refreshing a login must stay opt-in");
     assert.equal(cfg.get("clientId"), "");
     assert.equal(cfg.get("commandLine"), false, "nothing is written for other programs unless asked");
@@ -214,7 +215,7 @@ const checks = {
     assert.equal(await barText("$(sparkle) 55% DEV"), "$(sparkle) 55% DEV");
   },
 
-  async "showResetTime adds each window's reset time to the bar text, with or without the week, and removes it when off"() {
+  async "showResetTime adds each window's reset time to the bar text, with or without the week, as the time left or the time it resets at, and removes it when off"() {
     const cfg = vscode.workspace.getConfiguration("claudeLimitsMeter");
     // The reading's resets were "in 2h" and "in 72h" when it was taken, so a minute or so less by now.
     const barMatching = async (pattern) => {
@@ -227,7 +228,12 @@ const checks = {
       await cfg.update("showWeekly", true, vscode.ConfigurationTarget.Workspace);
       const both = /^\$\(watch\) 55% \(1h 5\dm\) · \$\(calendar\) 20% \(2d 23h\) DEV$/;
       assert.match(await barMatching(both), both);
+      // The time it resets at instead: today's for the session, or tomorrow's with its weekday, and a weekday for the week.
+      await cfg.update("resetTimeFormat", "clockTime", vscode.ConfigurationTarget.Workspace);
+      const clocks = /^\$\(watch\) 55% \(((Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?\d\d:\d\d\) · \$\(calendar\) 20% \((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d\) DEV$/;
+      assert.match(await barMatching(clocks), clocks);
     } finally {
+      await cfg.update("resetTimeFormat", undefined, vscode.ConfigurationTarget.Workspace);
       await cfg.update("showResetTime", undefined, vscode.ConfigurationTarget.Workspace);
       await cfg.update("showWeekly", undefined, vscode.ConfigurationTarget.Workspace);
     }

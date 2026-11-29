@@ -1,7 +1,7 @@
 // How a State looks: the status-bar text, the hover tooltip (Markdown) and the click menu.
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
-import { bar, clockTime, pctText, timeLeft } from "./claude";
+import { bar, clockTime, pctText, resetClock, timeLeft } from "./claude";
 import type { Snapshot, State } from "./state";
 
 export const SETTINGS = "claudeLimitsMeter";
@@ -41,8 +41,21 @@ export interface StatusView {
 export interface ViewOptions {
   /** Show the 7-day week next to the 5-hour session in the status-bar text (the `showWeekly` setting). */
   showWeekly?: boolean;
-  /** Show how long until each window in the status-bar text resets, after its usage (the `showResetTime` setting). */
+  /** Show when each window in the status-bar text resets, after its usage (the `showResetTime` setting). */
   showResetTime?: boolean;
+  /**
+   * How a reset is given (the `resetTimeFormat` setting): the time left ("2h 13m", the default) or the local clock time it
+   * resets at ("15:40", "Mon 03:00"). Used by the status-bar text and the screen-reader label; the hover and the menu show
+   * both.
+   */
+  resetTimeFormat?: ResetTimeFormat;
+}
+
+export type ResetTimeFormat = "timeLeft" | "clockTime";
+
+/** A reset in the chosen format; anything but "clockTime" is the time left, so a stray setting value falls back to it. */
+function resetText(reset: string | null | undefined, now: number, format: ResetTimeFormat | undefined): string {
+  return format === "clockTime" ? resetClock(reset, now) : timeLeft(reset, now);
 }
 
 export interface MenuEntry {
@@ -62,30 +75,50 @@ export interface Commands {
 }
 
 /**
- * The hover's summary of the two windows: one row each, in a table so the columns line up, with how much is used and how long
- * until it resets, each row starting with its window's icon. The bars, and the "(5h)" and "(7d)", are only in the click menu. The table has no header text (Markdown
+ * When a window resets, for the hover and the menu: how long until it and the clock time it resets at, both whatever
+ * `resetTimeFormat` the status-bar text uses. `at` is undefined when there is no clock time to give: a reset that is unknown
+ * ("?") or has passed ("now").
+ */
+function resetBoth(reset: string | null | undefined, now: number): { left: string; at?: string } {
+  const left = timeLeft(reset, now);
+  return left === "?" || left === "now" ? { left } : { left, at: resetClock(reset, now) };
+}
+
+/**
+ * The hover's summary of the two windows: one row each, in a table so the columns line up, with how much is used, how long
+ * until it resets and the clock time it resets at ("15:40", "Mon 03:00"), each row starting with its window's icon. The bars, and the "(5h)" and "(7d)", are only in the click menu. The table has no header text (Markdown
  * wants a header row, so it is an empty one, which takes no visible room). The "·" between the columns are columns of their own:
  * in the cell of a right-aligned percentage a dot would move with the number of digits, in a column it stays in line.
  * Everything in it is a number or a duration, never text from outside.
  */
 function summaryTable(s: Snapshot, now: number): string {
+  // A reset with no clock time leaves its last two cells empty, dot included, rather than a dot pointing at nothing.
+  const row = (label: string, pct: number, reset: string | null | undefined) => {
+    const { left, at } = resetBoth(reset, now);
+    return `| ${label} | · | **${pctText(pct).trim()}** | · | ${left} | ${at ? "·" : ""} | ${at ?? ""} |`;
+  };
   return [
-    "| | | | | |",
-    "| :-- | :-: | --: | :-: | :-- |",
-    `| ${SESSION_ICON} Session | · | **${pctText(s.fiveHour).trim()}** | · | ${timeLeft(s.fiveHourReset, now)} |`,
-    `| ${WEEK_ICON} Weekly | · | **${pctText(s.sevenDay).trim()}** | · | ${timeLeft(s.sevenDayReset, now)} |`,
+    "| | | | | | | |",
+    "| :-- | :-: | --: | :-: | :-- | :-: | :-- |",
+    row(`${SESSION_ICON} Session`, s.fiveHour, s.fiveHourReset),
+    row(`${WEEK_ICON} Weekly`, s.sevenDay, s.sevenDayReset),
   ].join("\n");
 }
 
 /**
  * The numbers in the status-bar text: the 5-hour session alone, or next to the 7-day week with each marked by its icon
- * (SESSION_ICON, WEEK_ICON), each followed by the time
- * until it resets when `showResetTime` is on ("42% (2h 13m)"). A reset time the reading did not give, or could not be read, is
- * left out rather than shown as "(?)": the hover still says "?". It counts down with the extension's once-a-minute render.
+ * (SESSION_ICON, WEEK_ICON), each followed by when
+ * it resets when `showResetTime` is on: the time left ("42% (2h 13m)") or, with `resetTimeFormat` "clockTime", the clock time
+ * ("42% (15:40)"). A reset time the reading did not give, or could not be read, is left out rather than shown as "(?)": the
+ * hover still says "?". The time left counts down with the extension's once-a-minute render.
  */
-function usageText(s: Partial<Snapshot>, now: number, { showWeekly = false, showResetTime = false }: ViewOptions): string {
+function usageText(
+  s: Partial<Snapshot>,
+  now: number,
+  { showWeekly = false, showResetTime = false, resetTimeFormat }: ViewOptions,
+): string {
   const one = (pct: number | undefined, reset: string | null | undefined) => {
-    const left = showResetTime ? timeLeft(reset, now) : undefined;
+    const left = showResetTime ? resetText(reset, now, resetTimeFormat) : undefined;
     return `${Math.trunc(pct ?? 0)}%${left && left !== "?" ? ` (${left})` : ""}`;
   };
   const five = one(s.fiveHour, s.fiveHourReset);
@@ -93,13 +126,16 @@ function usageText(s: Partial<Snapshot>, now: number, { showWeekly = false, show
 }
 
 /**
- * The reading in words for a screen reader: both windows, whatever the text shows, with how long until each resets. The
- * numbers are the text's (truncated), and a reading not yet taken is 0% as in the text.
+ * The reading in words for a screen reader: both windows, whatever the text shows, with when each resets in the chosen
+ * format ("resets in 2h 13m", "resets at Mon 03:00"). The numbers are the text's (truncated), and a reading not yet taken is
+ * 0% as in the text.
  */
-function readingInWords(s: Partial<Snapshot>, now: number): string {
+function readingInWords(s: Partial<Snapshot>, now: number, format: ResetTimeFormat | undefined): string {
   const resets = (reset: string | null | undefined) => {
-    const left = timeLeft(reset, now);
-    return left === "?" ? "reset time unknown" : left === "now" ? "resets now" : `resets in ${left}`;
+    const left = resetText(reset, now, format);
+    if (left === "?") return "reset time unknown";
+    if (left === "now") return "resets now";
+    return format === "clockTime" ? `resets at ${left}` : `resets in ${left}`;
   };
   return (
     `session ${Math.trunc(s.fiveHour ?? 0)}%, ${resets(s.fiveHourReset)}; ` +
@@ -107,7 +143,7 @@ function readingInWords(s: Partial<Snapshot>, now: number): string {
   );
 }
 
-function accessibilityLabel(state: State, now: number): string {
+function accessibilityLabel(state: State, now: number, format: ResetTimeFormat | undefined): string {
   const s = state.snapshot;
   switch (state.status) {
     case "loading":
@@ -117,11 +153,11 @@ function accessibilityLabel(state: State, now: number): string {
     case "expired":
       return "Claude usage: the stored token has expired";
     case "rateLimited":
-      return `Claude usage, rate limited, retrying automatically: ${s ? readingInWords(s, now) : "no reading yet"}`;
+      return `Claude usage, rate limited, retrying automatically: ${s ? readingInWords(s, now, format) : "no reading yet"}`;
     case "error":
       return "Claude usage: the check failed, hover for the reason";
     case "ok":
-      return `Claude usage: ${readingInWords(s ?? {}, now)}`;
+      return `Claude usage: ${readingInWords(s ?? {}, now, format)}`;
   }
 }
 
@@ -179,13 +215,13 @@ export function statusView(
     state.snapshot &&
     (state.status === "ok" || state.status === "error" || state.status === "expired" || state.status === "rateLimited")
   ) {
-    markdown += `\n\n${summaryTable(state.snapshot, now)}\n\n_Last checked ${clockTime(state.snapshot.checkedAt)}_`;
+    markdown += `\n\n${summaryTable(state.snapshot, now)}\n\n_Last checked: ${clockTime(state.snapshot.checkedAt)}_`;
   }
   markdown += `\n\n[Refresh Now](command:${commands.refresh}) · [Settings](command:${commands.openSettings})`;
   // Only a state whose text shows a reading: "!", "✗", "no login" and "…" stand for no number, so they are not coloured.
   const showsReading = state.status === "ok" || state.status === "rateLimited";
   const warn = showsReading && s !== undefined && (s.fiveHour >= WARN_PCT || s.sevenDay >= WARN_PCT);
-  return { text, markdown, warn, accessibility: accessibilityLabel(state, now) };
+  return { text, markdown, warn, accessibility: accessibilityLabel(state, now, options.resetTimeFormat) };
 }
 
 /** The view of a development build (F5 or a test host), marked so it is not mistaken for the installed extension. */
@@ -230,9 +266,10 @@ export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
       { label: `${SESSION_ICON} Session (5h)`, pct: s.fiveHour, reset: s.fiveHourReset },
       { label: `${WEEK_ICON} Weekly (7d)`, pct: s.sevenDay, reset: s.sevenDayReset },
     ]) {
+      const { left, at } = resetBoth(w.reset, now);
       entries.push({
         label: w.label,
-        description: `${bar(w.pct)} ${pctText(w.pct).trim()}   ⏱ ${timeLeft(w.reset, now)}`,
+        description: `${bar(w.pct)} ${pctText(w.pct).trim()}   ⏱ ${left}${at ? ` · ${at}` : ""}`,
       });
     }
   } else {

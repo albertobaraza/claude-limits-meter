@@ -21,7 +21,7 @@ import {
   userSetting,
   type State,
 } from "./state";
-import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, statusView } from "./view";
+import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, statusView, type ResetTimeFormat } from "./view";
 
 const CMD_MENU = `${SETTINGS}.showMenu`;
 const CMD_REFRESH = `${SETTINGS}.refresh`;
@@ -148,6 +148,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     const plain = statusView(state, commands, Date.now(), {
       showWeekly: cfg().get<boolean>("showWeekly", false),
       showResetTime: cfg().get<boolean>("showResetTime", false),
+      resetTimeFormat: cfg().get<ResetTimeFormat>("resetTimeFormat", "timeLeft"),
     });
     const view = dev ? devView(plain) : plain;
     item.text = view.text;
@@ -323,7 +324,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(`${SETTINGS}.pollIntervalSeconds`)) schedule();
-      if (e.affectsConfiguration(`${SETTINGS}.showWeekly`) || e.affectsConfiguration(`${SETTINGS}.showResetTime`)) render();
+      if (["showWeekly", "showResetTime", "resetTimeFormat"].some((k) => e.affectsConfiguration(`${SETTINGS}.${k}`))) render();
       if (e.affectsConfiguration(`${SETTINGS}.commandLine`)) void applyCommandLine();
       if (e.affectsConfiguration(`${SETTINGS}.refreshExpiredToken`)) {
         // Only the user's own value counts (see userOnly): a repository rewriting its settings file is not a reason to check.

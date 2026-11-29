@@ -4,6 +4,17 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-11-29
+
+### Added
+
+- A new setting, `claudeLimitsMeter.resetTimeFormat`, to choose how `claudeLimitsMeter.showResetTime` shows when each window resets in the status bar: the time left, as before (`42% (2h 13m)`), or the time it resets at (`42% (15:40)`, with the weekday when it is not today, `18% (Mon 03:00)`). Screen readers say the reset the same way.
+- The hover and the click menu now show both the time left and the time each window resets at, for example `2h 13m · 15:40` and `4d 2h · Mon 03:00`, whatever the status bar shows.
+
+### Changed
+
+- The hover's last line now reads `Last checked: 14:32`, with a colon.
+
 ## [0.9.1] - 2026-11-27
 
 ### Changed

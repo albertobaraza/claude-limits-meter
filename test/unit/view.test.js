@@ -12,6 +12,7 @@ const {
   SESSION_ICON,
   WEEK_ICON,
 } = require("../../out/view.js");
+const { resetClock } = require("../../out/claude.js");
 
 const NOW = Date.parse("2026-01-01T00:00:00Z");
 const COMMANDS = { refresh: "ext.refresh", openSettings: "ext.openSettings" };
@@ -23,6 +24,9 @@ const SNAPSHOT = {
   checkedAt: new Date(2026, 0, 1, 14, 32).getTime(), // local time, so "14:32" in any time zone
 };
 const view = (state) => statusView(state, COMMANDS, NOW);
+// SNAPSHOT's resets as the local clock shows them, which depends on the time zone the tests run in ("Thu 02:13" in UTC).
+const SESSION_AT = resetClock(SNAPSHOT.fiveHourReset, NOW);
+const WEEK_AT = resetClock(SNAPSHOT.sevenDayReset, NOW);
 
 test("every state links to the refresh and settings commands, and only those: the other actions are in the click menu", () => {
   for (const status of ["loading", "ok", "noCreds", "expired", "rateLimited", "error"]) {
@@ -82,6 +86,48 @@ test("showResetTime puts the time until each shown window resets after its usage
   }
   assert.equal(statusView(ok, COMMANDS, NOW, { showResetTime: true }).markdown, view(ok).markdown);
   assert.equal(statusView(ok, COMMANDS, NOW, { showResetTime: true }).warn, view(ok).warn);
+});
+
+test("resetTimeFormat clockTime shows the time each window resets at instead of the time left, and only in the text and the label", () => {
+  const now = new Date(2026, 0, 1, 10, 0).getTime(); // local times, so the test holds in any time zone
+  const local = {
+    ...SNAPSHOT,
+    fiveHourReset: new Date(2026, 0, 1, 12, 13).toISOString(),
+    sevenDayReset: new Date(2026, 0, 5, 3, 0).toISOString(),
+  };
+  const ok = { status: "ok", snapshot: local };
+  const show = (state, options, at = now) => statusView(state, COMMANDS, at, options);
+  const clock = { showResetTime: true, resetTimeFormat: "clockTime" };
+  assert.equal(show(ok, clock).text, "$(sparkle) 42% (12:13)");
+  assert.equal(show(ok, { ...clock, showWeekly: true }).text, "$(watch) 42% (12:13) · $(calendar) 18% (Mon 03:00)");
+  assert.equal(show(ok, { ...clock, showWeekly: true }, new Date(2026, 0, 1, 12, 13).getTime()).text, "$(watch) 42% (now) · $(calendar) 18% (Mon 03:00)");
+  const limited = { status: "rateLimited", snapshot: local, retryAt: now + 1000 };
+  assert.equal(show(limited, clock).text, "$(clock) 42% (12:13)");
+  // Not one or the other but nothing: the format alone shows no reset, and the time left is the default and any stray value.
+  assert.equal(show(ok, { resetTimeFormat: "clockTime" }).text, "$(sparkle) 42%");
+  for (const resetTimeFormat of [undefined, "timeLeft", "something else"]) {
+    assert.equal(show(ok, { showResetTime: true, resetTimeFormat }).text, "$(sparkle) 42% (2h 13m)", String(resetTimeFormat));
+  }
+  const noReset = { status: "ok", snapshot: { ...local, fiveHourReset: null, sevenDayReset: "not a date" } };
+  assert.equal(show(noReset, { ...clock, showWeekly: true }).text, "$(watch) 42% · $(calendar) 18%");
+  // A screen reader hears the same format; the hover and the menu show both, whichever the format.
+  assert.equal(show(ok, clock).accessibility, "Claude usage: session 42%, resets at 12:13; week 18%, resets at Mon 03:00");
+  assert.equal(show(ok, { resetTimeFormat: "clockTime" }).accessibility, "Claude usage: session 42%, resets at 12:13; week 18%, resets at Mon 03:00");
+  assert.equal(
+    show(noReset, clock).accessibility,
+    "Claude usage: session 42%, reset time unknown; week 18%, reset time unknown",
+  );
+  assert.equal(show(ok, clock, new Date(2026, 0, 1, 13, 0).getTime()).accessibility, "Claude usage: session 42%, resets now; week 18%, resets at Mon 03:00");
+  assert.equal(show(ok, clock).markdown, show(ok, {}).markdown);
+  assert.match(show(ok, clock).markdown, /\| 2h 13m \| · \| 12:13 \|/);
+  assert.match(show(ok, clock).markdown, /\| 3d 17h \| · \| Mon 03:00 \|/);
+  const [session, week] = menuEntries(ok, now);
+  assert.equal(session.description, "████░░░░░░ 42%   ⏱ 2h 13m · 12:13");
+  assert.equal(week.description, "██░░░░░░░░ 18%   ⏱ 3d 17h · Mon 03:00");
+  // A reset that has passed or is unknown has no time to give: the menu says "now" or "?" alone.
+  const [passed] = menuEntries(ok, new Date(2026, 0, 1, 13, 0).getTime());
+  assert.equal(passed.description, "████░░░░░░ 42%   ⏱ now");
+  assert.equal(menuEntries(noReset, now)[1].description, "██░░░░░░░░ 18%   ⏱ ?");
 });
 
 test("the two windows are marked by codicons, not by \"5h\" and \"7d\", and never by the rate limit's clock", () => {
@@ -153,17 +199,17 @@ test("a text with no number in it is never flagged, however high the old reading
   assert.equal(view({ status: "rateLimited", retryAt: NOW + 1000 }).warn, false, "no reading yet");
 });
 
-test("the hover lists both windows one above the other, each with its usage and the time until it resets, with no header, and when they were checked", () => {
+test("the hover lists both windows one above the other, each with its usage, the time until it resets and the time it resets at, with no header, and when they were checked", () => {
   const { markdown } = view({ status: "ok", snapshot: SNAPSHOT });
   const table = markdown.split("\n").filter((l) => l.startsWith("|"));
   assert.deepEqual(table, [
-    "| | | | | |",
-    "| :-- | :-: | --: | :-: | :-- |",
-    "| $(watch) Session | · | **42%** | · | 2h 13m |",
-    "| $(calendar) Weekly | · | **18%** | · | 4d 2h |",
+    "| | | | | | | |",
+    "| :-- | :-: | --: | :-: | :-- | :-: | :-- |",
+    `| $(watch) Session | · | **42%** | · | 2h 13m | · | ${SESSION_AT} |`,
+    `| $(calendar) Weekly | · | **18%** | · | 4d 2h | · | ${WEEK_AT} |`,
   ]);
   assert.doesNotMatch(markdown, /\(5h\)|\(7d\)|Used|Resets/, "no header and no window lengths: they are in the click menu");
-  assert.match(markdown, /_Last checked 14:32_/);
+  assert.match(markdown, /_Last checked: 14:32_/);
   assert.doesNotMatch(markdown, /[█░⏱]/, "the bars are in the click menu");
   assert.doesNotMatch(markdown, /```/);
 });
@@ -174,7 +220,11 @@ test("the hover's table is a real one: the same number of columns in every row, 
     .filter((l) => l.startsWith("|"));
   assert.equal(new Set(rows.map((r) => r.split("|").length)).size, 1, "one column count for the header, the divider and the rows");
   const aligns = rows[1].split("|").slice(1, -1).map((a) => a.trim());
-  assert.deepEqual(aligns, [":--", ":-:", "--:", ":-:", ":--"], "the percentage is right-aligned, so 5% and 100% line up, and the dots stay put");
+  assert.deepEqual(
+    aligns,
+    [":--", ":-:", "--:", ":-:", ":--", ":-:", ":--"],
+    "the percentage is right-aligned, so 5% and 100% line up, and the dots stay put",
+  );
 });
 
 test("the hover counts down to each reset from the time it is drawn, so drawing it again later shows less", () => {
@@ -193,9 +243,12 @@ test("a window whose reset has passed or is unknown says so in the hover, and th
   assert.match(hover({ ...SNAPSHOT, fiveHourReset: null }), /\| \$\(watch\) Session \| · \| \*\*42%\*\* \| · \| \? \|/);
   assert.match(hover({ ...SNAPSHOT, sevenDayReset: undefined }), /\| \$\(calendar\) Weekly \| · \| \*\*18%\*\* \| · \| \? \|/);
   assert.match(hover({ ...SNAPSHOT, sevenDayReset: "not a date" }), /\| \$\(calendar\) Weekly \| · \| \*\*18%\*\* \| · \| \? \|/);
+  // With no time to reset at, the last two cells are empty, dot included, and the row keeps the table's columns.
+  assert.match(hover(SNAPSHOT, Date.parse("2026-01-01T02:13:00Z")), /\| now \|  \|  \|\n/);
+  assert.match(hover({ ...SNAPSHOT, sevenDayReset: null }), /\| \$\(calendar\) Weekly \| · \| \*\*18%\*\* \| · \| \? \|  \|  \|$/m);
 });
 
-test("a reset time from the API cannot add anything to the hover but a duration, a question mark or now", () => {
+test("a reset time from the API cannot add anything to the hover but a duration, a clock time, a question mark or now", () => {
   const evil = "[x](command:workbench.action.reloadWindow) | **injected**";
   const { markdown } = view({ status: "ok", snapshot: { ...SNAPSHOT, fiveHourReset: evil, sevenDayReset: evil } });
   assert.doesNotMatch(markdown, /injected|reloadWindow/);
@@ -312,8 +365,8 @@ test("the menu lists both windows with bars and reset times, when they were chec
       "$(gear) Settings",
     ],
   );
-  assert.equal(entries[0].description, "████░░░░░░ 42%   ⏱ 2h 13m");
-  assert.equal(entries[1].description, "██░░░░░░░░ 18%   ⏱ 4d 2h");
+  assert.equal(entries[0].description, `████░░░░░░ 42%   ⏱ 2h 13m · ${SESSION_AT}`);
+  assert.equal(entries[1].description, `██░░░░░░░░ 18%   ⏱ 4d 2h · ${WEEK_AT}`);
   assert.equal(entries[2].description, "14:32");
   assert.equal(entries[3].separator, true);
   assert.deepEqual(entries.filter((e) => e.action).map((e) => e.action), ["refresh", "openUsage", "openCredentials", "openSettings"]);

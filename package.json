@@ -2,7 +2,7 @@
   "name": "claude-limits-meter",
   "displayName": "Claude Limits Meter",
   "description": "Unofficial. Your Claude Code 5-hour session and 7-day weekly usage in the status bar. Works on Linux, macOS, Windows, WSL and remote hosts.",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "publisher": "albertobaraza",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -88,7 +88,24 @@
         "claudeLimitsMeter.showResetTime": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Show how long until each window in the status bar resets, after its usage (for example \"42% (2h 13m)\", and with `#claudeLimitsMeter.showWeekly#` on, the week's after it as \"18% (4d 2h)\"). It counts down once a minute. Off shows the usage alone."
+          "markdownDescription": "Show when each window in the status bar resets, after its usage: by default how long until it does (for example \"42% (2h 13m)\", and with `#claudeLimitsMeter.showWeekly#` on, the week's after it as \"18% (4d 2h)\"), counting down once a minute, or the time it resets at (\"42% (15:40)\") with `#claudeLimitsMeter.resetTimeFormat#`. Off shows the usage alone."
+        },
+        "claudeLimitsMeter.resetTimeFormat": {
+          "type": "string",
+          "default": "timeLeft",
+          "enum": [
+            "timeLeft",
+            "clockTime"
+          ],
+          "enumItemLabels": [
+            "Time left",
+            "Reset time"
+          ],
+          "markdownEnumDescriptions": [
+            "How long until the window resets, for example \"42% (2h 13m)\" and \"18% (4d 2h)\".",
+            "The local time the window resets at, with the weekday when it is not today, for example \"42% (15:40)\" and \"18% (Mon 03:00)\"."
+          ],
+          "markdownDescription": "How `#claudeLimitsMeter.showResetTime#` shows when each window resets: the time left, or the local time it resets at. One or the other in the status bar; the hover and the click menu show both."
         },
         "claudeLimitsMeter.refreshExpiredToken": {
           "type": "boolean",
