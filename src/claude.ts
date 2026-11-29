@@ -509,6 +509,22 @@ export function clockTime(at: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/**
+ * When a window resets, as the local clock time ("15:40"), with the weekday in front when it is not today ("Mon 03:00"): the
+ * week's reset is days away, and the session's can be after midnight. "?" and "now" as in `timeLeft`. Fixed English weekdays,
+ * like the rest of the extension's text, not the system's locale.
+ */
+export function resetClock(resetsAt: string | null | undefined, now = Date.now()): string {
+  if (!resetsAt) return "?";
+  const reset = Date.parse(resetsAt);
+  if (Number.isNaN(reset)) return "?";
+  if (reset <= now) return "now";
+  const at = new Date(reset);
+  return new Date(now).toDateString() === at.toDateString() ? clockTime(reset) : `${WEEKDAYS[at.getDay()]} ${clockTime(reset)}`;
+}
+
 export function timeLeft(resetsAt: string | null | undefined, now = Date.now()): string {
   if (!resetsAt) return "?";
   const reset = Date.parse(resetsAt);

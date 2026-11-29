@@ -690,6 +690,23 @@ test("clockTime is the local 24-hour time, zero-padded", () => {
   assert.equal(c.clockTime(new Date(2026, 0, 1, 9, 0).getTime()), "09:00");
 });
 
+test("resetClock is the local time a window resets at, with the weekday when it is not today", () => {
+  const at = (...parts) => new Date(...parts).toISOString(); // local times, so the test holds in any time zone
+  const now = new Date(2026, 0, 1, 10, 0).getTime(); // a Thursday
+  assert.equal(c.resetClock(at(2026, 0, 1, 15, 40, 30), now), "15:40", "today: the time alone, to the minute");
+  assert.equal(c.resetClock(at(2026, 0, 1, 23, 59), now), "23:59");
+  assert.equal(c.resetClock(at(2026, 0, 2, 0, 30), now), "Fri 00:30", "a session that resets after midnight");
+  assert.equal(c.resetClock(at(2026, 0, 5, 3, 0), now), "Mon 03:00");
+  assert.equal(c.resetClock(at(2026, 0, 8, 9, 0), now), "Thu 09:00", "a week on is not today, though it is the same weekday");
+  assert.equal(c.resetClock(at(2026, 0, 1, 10, 0), now), "now");
+  assert.equal(c.resetClock(at(2026, 0, 1, 9, 0), now), "now", "a reset that has passed");
+  assert.equal(c.resetClock(undefined, now), "?");
+  assert.equal(c.resetClock(null, now), "?");
+  assert.equal(c.resetClock("garbage", now), "?");
+  const micros = at(2026, 0, 1, 11, 30).replace("Z", "123+00:00"); // API timestamps carry microseconds
+  assert.equal(c.resetClock(micros, now), "11:30");
+});
+
 test("bar / pctText / timeLeft", () => {
   assert.equal(c.bar(0), "░░░░░░░░░░");
   assert.equal(c.bar(42), "████░░░░░░");
