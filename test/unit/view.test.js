@@ -209,7 +209,7 @@ test("the hover lists both windows one above the other, each with its usage, the
     `| $(calendar) Weekly | · | **18%** | · | 4d 2h | · | ${WEEK_AT} |`,
   ]);
   assert.doesNotMatch(markdown, /\(5h\)|\(7d\)|Used|Resets/, "no header and no window lengths: they are in the click menu");
-  assert.match(markdown, /_Last checked 14:32_/);
+  assert.match(markdown, /_Last checked: 14:32_/);
   assert.doesNotMatch(markdown, /[█░⏱]/, "the bars are in the click menu");
   assert.doesNotMatch(markdown, /```/);
 });

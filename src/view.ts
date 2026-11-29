@@ -215,7 +215,7 @@ export function statusView(
     state.snapshot &&
     (state.status === "ok" || state.status === "error" || state.status === "expired" || state.status === "rateLimited")
   ) {
-    markdown += `\n\n${summaryTable(state.snapshot, now)}\n\n_Last checked ${clockTime(state.snapshot.checkedAt)}_`;
+    markdown += `\n\n${summaryTable(state.snapshot, now)}\n\n_Last checked: ${clockTime(state.snapshot.checkedAt)}_`;
   }
   markdown += `\n\n[Refresh Now](command:${commands.refresh}) · [Settings](command:${commands.openSettings})`;
   // Only a state whose text shows a reading: "!", "✗", "no login" and "…" stand for no number, so they are not coloured.
