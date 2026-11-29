@@ -7,22 +7,22 @@ Shows your [Claude Code](https://code.claude.com) usage limits, the **5-hour ses
 ```
 ✦ 42%                                          ← status bar: current 5-hour session usage
 
-Session · 42% · 2h 13m                         ← hover: both windows, lined up
-Weekly  · 18% · 4d 2h
-Last checked 14:32
+Session · 42% · 2h 13m · 15:40                 ← hover: both windows, lined up
+Weekly  · 18% · 4d 2h  · Mon 03:00
+Last checked: 14:32
 
-Session (5h)  ████░░░░░░ 42%   ⏱ 2h 13m       ← click: the details
-Weekly (7d)   ██░░░░░░░░ 18%   ⏱ 4d 2h
+Session (5h)  ████░░░░░░ 42%   ⏱ 2h 13m · 15:40   ← click: the details
+Weekly (7d)   ██░░░░░░░░ 18%   ⏱ 4d 2h · Mon 03:00
 Last checked  14:32
 ```
 
-Hover the status bar item for both windows one above the other, with how much of each is used and the time until it resets. Click it for the same with a bar for each (and the length of each window), and when the usage was last checked, plus **Refresh Now**, **Open Usage in Browser** (Claude's own usage page, for the full detail), **Open Credentials File** and **Settings** (this extension's settings). When either window reaches 90%, the status bar text turns yellow. It is deliberately minimal.
+Hover the status bar item for both windows one above the other, with how much of each is used, the time until it resets and the time it resets at (with the weekday when it is not today). Click it for the same with a bar for each (and the length of each window), and when the usage was last checked, plus **Refresh Now**, **Open Usage in Browser** (Claude's own usage page, for the full detail), **Open Credentials File** and **Settings** (this extension's settings). When either window reaches 90%, the status bar text turns yellow. It is deliberately minimal.
 
 ## What the item shows
 
 | Status bar | Meaning |
 | --- | --- |
-| `✦ 42%` | Your 5-hour session usage. With `claudeLimitsMeter.showWeekly` on: `⌚ 42% · 📅 18%`, a watch icon for the session and a calendar for the week in place of the sparkle (the hover and the click menu mark their rows the same way). With `claudeLimitsMeter.showResetTime` on, each window is followed by the time until it resets: `✦ 42% (2h 13m)`, or with both on `⌚ 42% (2h 13m) · 📅 18% (4d 2h)`. |
+| `✦ 42%` | Your 5-hour session usage. With `claudeLimitsMeter.showWeekly` on: `⌚ 42% · 📅 18%`, a watch icon for the session and a calendar for the week in place of the sparkle (the hover and the click menu mark their rows the same way). With `claudeLimitsMeter.showResetTime` on, each window is followed by the time until it resets: `✦ 42% (2h 13m)`, or with both on `⌚ 42% (2h 13m) · 📅 18% (4d 2h)`. With `claudeLimitsMeter.resetTimeFormat` set to *Reset time*, it is the time it resets at instead: `⌚ 42% (15:40) · 📅 18% (Mon 03:00)`. |
 | `✦ 91%` in yellow | The 5-hour session or the 7-day week (shown or not) has reached 90%. |
 | `🕒 42%` | Claude asked for a pause. The last reading is shown (`🕒 …` before the first one), and the extension retries by itself. |
 | `✦ !` | The stored Claude token has expired. It renews the next time you use Claude Code. |
@@ -61,6 +61,7 @@ If you would rather renew from here, turn on **`claudeLimitsMeter.refreshExpired
 | `claudeLimitsMeter.pollIntervalSeconds` | `60` | Seconds between checks (60 to 86400; a value outside that is clamped, and anything that is not a number means 60). Checks are skipped while the window is unfocused. |
 | `claudeLimitsMeter.showWeekly` | `false` | Show the 7-day weekly usage next to the 5-hour session in the status bar, a watch icon marking the session and a calendar the week (`⌚ 42% · 📅 18%`). Off shows the 5-hour session alone. |
 | `claudeLimitsMeter.showResetTime` | `false` | Show the time until each window in the status bar resets, after its usage (`42% (2h 13m)`, or with `showWeekly` on `⌚ 42% (2h 13m) · 📅 18% (4d 2h)`). It counts down once a minute. Off shows the usage alone. |
+| `claudeLimitsMeter.resetTimeFormat` | `timeLeft` | How `showResetTime` shows a reset: `timeLeft` (*Time left*) for how long until it, `42% (2h 13m)`, or `clockTime` (*Reset time*) for the local time it resets at, with the weekday when it is not today, `42% (15:40)` and `18% (Mon 03:00)`. One or the other in the status bar; the hover and the click menu show both. |
 | `claudeLimitsMeter.refreshExpiredToken` | `false` | See above. Read from your User settings only: a workspace's `.vscode/settings.json` cannot switch it on. |
 | `claudeLimitsMeter.clientId` | `""` | OAuth client id for the option above; empty means auto-detect. User settings only, like the option above. |
 | `claudeLimitsMeter.commandLine` | `false` | Lets scripts and coding agents read your usage; see [From scripts and coding agents](#from-scripts-and-coding-agents). User settings only, like the two above. |
@@ -71,7 +72,7 @@ Run them from the Command Palette (Ctrl+Shift+P / Cmd+Shift+P). The last four ar
 
 | Command | |
 | --- | --- |
-| `Claude Limits Meter: Show Menu` | The menu the status bar item opens: the usage with a bar and reset time for each window, when it was last checked, and the other commands. |
+| `Claude Limits Meter: Show Menu` | The menu the status bar item opens: the usage with a bar, the time left and the reset time for each window, when it was last checked, and the other commands. |
 | `Claude Limits Meter: Refresh Now` | Asks Claude for a fresh reading, at most once every 10 seconds and not while Claude is asking you to wait. |
 | `Claude Limits Meter: Open Usage in Browser` | Opens [claude.ai/settings/usage](https://claude.ai/settings/usage) in your default browser, where Claude shows your usage in full. The browser asks you to sign in to claude.ai if you are not already. The extension itself does not contact that address. |
 | `Claude Limits Meter: Open Credentials File` | Opens the Claude Code login file in an editor (a login kept in the macOS Keychain has no file to open). It contains live tokens, so be careful about screen sharing. |
