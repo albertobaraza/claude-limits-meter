@@ -1,12 +1,12 @@
-// Credential lookup, optional token refresh, usage API and formatting. Deliberately
+// Credential lookup, optional token refresh and the usage API. Deliberately
 // free of any `vscode` import so it can be unit-tested with plain node (see test/).
 
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isNumber, isObject, tmpName } from "./util";
 
 export const CREDS_PATH = path.join(os.homedir(), ".claude", ".credentials.json");
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
@@ -210,17 +210,28 @@ function decodeKeychainOutput(out: string): string {
   return /^(?:[0-9a-fA-F]{2})+$/.test(out) ? Buffer.from(out, "hex").toString("utf8") : out;
 }
 
-/** The login the Keychain holds, or `absent` when `security` said, for every query, that it holds none (and not that it failed). */
-async function readKeychain(opts: ClaudeOptions): Promise<{ creds?: OAuthCreds; absent: boolean }> {
-  const attempts = [
-    ["find-generic-password", "-a", opts.username, "-s", KEYCHAIN_SERVICE, "-w"],
-    ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"], // account name may differ from $USER
-  ];
+/** The two ways of asking `security` for the login: under the user's account name, then under any (it may differ from $USER). */
+type KeychainQuery = "account" | "anyAccount";
+
+/**
+ * The login the Keychain holds, or `absent` when `security` said, for every query, that it holds none (and not that it failed).
+ * `first` is the query to try first (the one that found the login last time, so a check usually starts one process, not two);
+ * `found` says which query found it.
+ */
+async function readKeychain(
+  opts: ClaudeOptions,
+  first: KeychainQuery = "account",
+): Promise<{ creds?: OAuthCreds; absent: boolean; found?: KeychainQuery }> {
+  const queries: Record<KeychainQuery, string[]> = {
+    account: ["find-generic-password", "-a", opts.username, "-s", KEYCHAIN_SERVICE, "-w"],
+    anyAccount: ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+  };
+  const order: KeychainQuery[] = first === "account" ? ["account", "anyAccount"] : ["anyAccount", "account"];
   let absent = true;
-  for (const args of attempts) {
+  for (const query of order) {
     try {
-      const creds = parseCreds(decodeKeychainOutput((await opts.exec(SECURITY_BIN, args)).trim()));
-      if (creds) return { creds, absent: false };
+      const creds = parseCreds(decodeKeychainOutput((await opts.exec(SECURITY_BIN, queries[query])).trim()));
+      if (creds) return { creds, absent: false, found: query };
       absent = false; // an item that could not be read is not an item that is not there
     } catch (e) {
       // missing item, access denied, a timeout, a locked Keychain: try the next form, then fall back to the file
@@ -249,6 +260,8 @@ export class ClaudeClient {
   private unsaved?: { creds: OAuthCreds; base?: string };
   /** The server said no to this refresh token: ask again only after `until`, or when the login holds another token. */
   private refreshFailure?: { until: number; error: HttpError; token: string };
+  /** The Keychain query that found the login last, tried first next time (macOS). */
+  private keychainQuery: KeychainQuery = "account";
 
   constructor(private readonly opts: ClaudeOptions) {}
 
@@ -264,7 +277,8 @@ export class ClaudeClient {
   private async load(): Promise<{ creds: OAuthCreds; source: "keychain" | "file"; fileIsTheLogin: boolean } | undefined> {
     let keychainAbsent = true;
     if (this.opts.platform === "darwin") {
-      const keychain = await readKeychain(this.opts);
+      const keychain = await readKeychain(this.opts, this.keychainQuery);
+      if (keychain.found) this.keychainQuery = keychain.found;
       if (keychain.creds) return { creds: keychain.creds, source: "keychain", fileIsTheLogin: false };
       keychainAbsent = keychain.absent;
     }
@@ -384,11 +398,11 @@ export class ClaudeClient {
       redirect: "manual", // see refresh(): the answer to a redirect is an error, not a second request
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new HttpError(res.status, "Usage fetch failed", parseRetryAfter(res.headers.get("retry-after")));
-    const data = await readJson(res, "Usage fetch failed");
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw new BadResponseError("Usage fetch failed");
+    const what = "Usage fetch failed";
+    if (!res.ok) throw new HttpError(res.status, what, parseRetryAfter(res.headers.get("retry-after")));
+    const data = await readJson(res, what);
     // `{}` is not a reading of 0%: an answer with neither window in it is not the usage answer.
-    if (!("five_hour" in data) && !("seven_day" in data)) throw new BadResponseError("Usage fetch failed");
+    if (!isObject(data) || (!("five_hour" in data) && !("seven_day" in data))) throw new BadResponseError(what);
     return data as Usage;
   }
 }
@@ -409,14 +423,12 @@ interface TokenResponse {
 }
 
 /** What the token endpoint must have answered before anything of it is written over the login on disk. */
-function isTokenResponse(d: unknown): d is TokenResponse {
-  if (!d || typeof d !== "object") return false;
-  const t = d as Record<string, unknown>;
+function isTokenResponse(t: unknown): t is TokenResponse {
+  if (!isObject(t)) return false;
   return (
     typeof t.access_token === "string" &&
     TOKEN_RE.test(t.access_token) &&
-    typeof t.expires_in === "number" &&
-    Number.isFinite(t.expires_in) &&
+    isNumber(t.expires_in) &&
     t.expires_in > 0 &&
     t.expires_in <= MAX_EXPIRES_IN_S &&
     (t.refresh_token === undefined || (typeof t.refresh_token === "string" && t.refresh_token !== ""))
@@ -442,7 +454,7 @@ async function writeCreds(opts: ClaudeOptions, next: OAuthCreds, expected: strin
   // Write-then-rename so Claude Code never reads a half-written file. The temporary name is not guessable and the file is
   // created exclusively ("wx"), so nobody can plant a file or a link there for the write to land in, and it is flushed to
   // disk before the rename so a crash cannot leave an empty login behind.
-  const tmp = `${target}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+  const tmp = tmpName(target);
   let handle: FileHandle | undefined;
   try {
     handle = await fs.open(tmp, "wx", mode);
@@ -476,6 +488,39 @@ async function writeCreds(opts: ClaudeOptions, next: OAuthCreds, expected: strin
  */
 const CLIENT_ID_CONFIG = /(?<![A-Za-z0-9_])CLIENT_ID:"([0-9a-f-]{36})"([^}]{0,600})/g;
 
+/**
+ * Where Claude Code may be installed, newest first: the folder VS Code reports (`known`), then every
+ * `anthropic.claude-code-<version>` folder among the installed extensions in `extensionsDir`, which also finds one VS Code
+ * hides from the API. Each folder once.
+ */
+export async function claudeCodeDirs(extensionsDir: string, known?: string): Promise<string[]> {
+  let siblings: string[] = [];
+  try {
+    siblings = (await fs.readdir(extensionsDir))
+      .filter((d) => d.startsWith("anthropic.claude-code-"))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((d) => path.join(extensionsDir, d));
+  } catch {
+    // not readable: only the one VS Code knows of
+  }
+  return [...new Set(known ? [known, ...siblings] : siblings)];
+}
+
+/**
+ * `findClientId` over `claudeCodeDirs`, remembered: the bundle is several MB, and renewal may be tried every minute while
+ * it keeps failing. It is read again only when the installed folders change, which an update of Claude Code does (the
+ * folder is named after the version). An answer of "not found" is remembered the same way.
+ */
+export function clientIdLookup(): (extensionsDir: string, known?: string) => Promise<string | undefined> {
+  let last: { key: string; id: Promise<string | undefined> } | undefined;
+  return async (extensionsDir, known) => {
+    const dirs = await claudeCodeDirs(extensionsDir, known);
+    const key = JSON.stringify(dirs);
+    if (last?.key !== key) last = { key, id: findClientId(dirs) };
+    return last.id;
+  };
+}
+
 /** Find the production OAuth client id Claude Code ships with, in the given extension directories. */
 export async function findClientId(extensionDirs: string[]): Promise<string | undefined> {
   for (const dir of extensionDirs) {
@@ -490,50 +535,4 @@ export async function findClientId(extensionDirs: string[]): Promise<string | un
     }
   }
   return undefined;
-}
-
-// ── formatting ───────────────────────────────────────────────────────────────
-
-export function bar(pct: number, width = 10): string {
-  const filled = Math.min(width, Math.max(0, Math.round((pct / 100) * width)));
-  return "█".repeat(filled) + "░".repeat(width - filled);
-}
-
-export function pctText(p: number): string {
-  return `${Math.trunc(p)}`.padStart(3) + "%";
-}
-
-/** "14:32": the local 24-hour clock time of an epoch-ms timestamp. */
-export function clockTime(at: number): string {
-  const d = new Date(at);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-/**
- * When a window resets, as the local clock time ("15:40"), with the weekday in front when it is not today ("Mon 03:00"): the
- * week's reset is days away, and the session's can be after midnight. "?" and "now" as in `timeLeft`. Fixed English weekdays,
- * like the rest of the extension's text, not the system's locale.
- */
-export function resetClock(resetsAt: string | null | undefined, now = Date.now()): string {
-  if (!resetsAt) return "?";
-  const reset = Date.parse(resetsAt);
-  if (Number.isNaN(reset)) return "?";
-  if (reset <= now) return "now";
-  const at = new Date(reset);
-  return new Date(now).toDateString() === at.toDateString() ? clockTime(reset) : `${WEEKDAYS[at.getDay()]} ${clockTime(reset)}`;
-}
-
-export function timeLeft(resetsAt: string | null | undefined, now = Date.now()): string {
-  if (!resetsAt) return "?";
-  const reset = Date.parse(resetsAt);
-  if (Number.isNaN(reset)) return "?";
-  const total = Math.floor((reset - now) / 1000);
-  if (total <= 0) return "now";
-  const d = Math.floor(total / 86400);
-  const h = Math.floor((total % 86400) / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  if (d) return `${d}d ${h}h`;
-  return h ? `${h}h ${m}m` : `${m}m`;
 }

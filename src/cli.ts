@@ -7,6 +7,7 @@
 // request in that folder and waits for the usage file to change. Free of any `vscode` import, and of claude.ts.
 
 import { UsageExport, stateDir, type Usage } from "./export";
+import { pct, span } from "./format";
 
 export const EXIT = { room: 0, limit: 1, unknown: 2 } as const;
 
@@ -65,21 +66,10 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   return options;
 }
 
-/** "44s", "12m", "3h 12m", "6d 10h": a length of time, to the two largest units. */
-export function span(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const d = Math.floor(total / 86400);
-  const h = Math.floor((total % 86400) / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  if (d) return `${d}d ${h}h`;
-  if (h) return `${h}h ${m}m`;
-  return m ? `${m}m` : `${total}s`;
-}
-
 function windowText(label: string, window: Usage["fiveHour"], now: number): string {
   const reset = window.resetsAt === null ? Number.NaN : Date.parse(window.resetsAt);
   const resets = Number.isNaN(reset) ? "" : reset > now ? ` (resets in ${span(reset - now)})` : " (resets now)";
-  return `${label} ${Math.trunc(window.percent)}%${resets}`;
+  return `${label} ${pct(window.percent)}${resets}`;
 }
 
 /** The reading as one line: "5h 42% (resets in 2h 13m) · 7d 18% (resets in 4d 2h) · checked 44s ago". */
@@ -137,10 +127,10 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   const now = deps.now();
   const reached: string[] = [];
   if (usage && options.max5h !== undefined && usage.fiveHour.percent >= options.max5h) {
-    reached.push(`the 5-hour session is at ${Math.trunc(usage.fiveHour.percent)}%, and the limit asked for is ${options.max5h}%`);
+    reached.push(`the 5-hour session is at ${pct(usage.fiveHour.percent)}, and the limit asked for is ${options.max5h}%`);
   }
   if (usage && options.max7d !== undefined && usage.sevenDay.percent >= options.max7d) {
-    reached.push(`the 7-day week is at ${Math.trunc(usage.sevenDay.percent)}%, and the limit asked for is ${options.max7d}%`);
+    reached.push(`the 7-day week is at ${pct(usage.sevenDay.percent)}, and the limit asked for is ${options.max7d}%`);
   }
 
   let status: "ok" | "limit" | "stale" | "none";

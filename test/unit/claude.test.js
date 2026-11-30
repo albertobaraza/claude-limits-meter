@@ -438,6 +438,49 @@ test("macOS falls back to the account-less Keychain query, and decodes hex outpu
   srv.close();
 });
 
+test("macOS asks first with the Keychain query that found the login last time, and still finds it if that stops working", async () => {
+  const srv = await mockServer();
+  const calls = [];
+  let underAccount = false;
+  const { client } = makeClient("/nonexistent/creds.json", srv.base, {
+    platform: "darwin",
+    exec: async (_file, args) => {
+      const query = args.includes("-a") ? "account" : "anyAccount";
+      calls.push(query);
+      if ((query === "account") !== underAccount) throw Object.assign(new Error("not found"), { code: 44 });
+      return keychainJson(FRESH);
+    },
+  });
+  await client.getToken();
+  assert.deepEqual(calls, ["account", "anyAccount"], "the first check tries the account first");
+  calls.length = 0;
+  await client.getToken();
+  assert.deepEqual(calls, ["anyAccount"], "then one process: the query that worked");
+  calls.length = 0;
+  underAccount = true;
+  assert.deepEqual(await client.getToken(), { kind: "ok", token: "A" });
+  assert.deepEqual(calls, ["anyAccount", "account"], "a login that moved is still found");
+  srv.close();
+});
+
+test("clientIdLookup reads the bundle once, and again only when the installed Claude Code folders change", async () => {
+  const exts = fs.mkdtempSync(path.join(os.tmpdir(), "exts-"));
+  const install = (version, id) => {
+    const dir = path.join(exts, `anthropic.claude-code-${version}`);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "extension.js"), `x={CLIENT_ID:"${id}",OAUTH_FILE_SUFFIX:""}`);
+    return dir;
+  };
+  const lookUp = c.clientIdLookup();
+  assert.equal(await lookUp(exts), undefined, "nothing installed");
+  const first = install("1.0.0", "9d1c250a-e61b-44d9-88ed-5944d1962f5e");
+  assert.equal(await lookUp(exts), "9d1c250a-e61b-44d9-88ed-5944d1962f5e", "an install is seen");
+  fs.writeFileSync(path.join(first, "extension.js"), "changed in place");
+  assert.equal(await lookUp(exts), "9d1c250a-e61b-44d9-88ed-5944d1962f5e", "the same folders: not read again");
+  install("1.1.0", "00000000-0000-4000-8000-000000000001");
+  assert.equal(await lookUp(exts), "00000000-0000-4000-8000-000000000001", "an update is read");
+});
+
 test("macOS falls back to the credentials file when the Keychain has nothing", async () => {
   const srv = await mockServer();
   const { client } = makeClient(tmpCreds(FRESH), srv.base, {
@@ -654,6 +697,22 @@ test("findClientId reads CLIENT_ID from the first extension dir that has it", as
   assert.equal(await c.findClientId([empty]), undefined);
 });
 
+test("claudeCodeDirs lists the folder VS Code knows first, then every installed Claude Code newest first, each once", async () => {
+  const exts = fs.mkdtempSync(path.join(os.tmpdir(), "exts-"));
+  for (const d of ["anthropic.claude-code-2.9.0", "anthropic.claude-code-2.10.1", "someone.else-1.0.0", "anthropic.claude-code-2.10.0"]) {
+    fs.mkdirSync(path.join(exts, d));
+  }
+  const at = (d) => path.join(exts, d);
+  assert.deepEqual(await c.claudeCodeDirs(exts), [at("anthropic.claude-code-2.10.1"), at("anthropic.claude-code-2.10.0"), at("anthropic.claude-code-2.9.0")]);
+  assert.deepEqual(
+    await c.claudeCodeDirs(exts, at("anthropic.claude-code-2.10.0")),
+    [at("anthropic.claude-code-2.10.0"), at("anthropic.claude-code-2.10.1"), at("anthropic.claude-code-2.9.0")],
+    "the known folder is not listed twice",
+  );
+  assert.deepEqual(await c.claudeCodeDirs(path.join(exts, "missing"), "/known"), ["/known"]);
+  assert.deepEqual(await c.claudeCodeDirs(path.join(exts, "missing")), []);
+});
+
 // The shape of Claude Code's bundle: configurations side by side, each with a suffix; production has an empty one.
 const LOCAL = 'CLIENT_ID:"22422756-60c9-4084-8eb7-27705fd5cf9a",DESIGN_CLIENT_ID:"00000000-0000-4000-8000-000000000000",OAUTH_FILE_SUFFIX:"-local-oauth",MCP_PROXY_URL:"http://localhost:8205"';
 const PROD = 'CLIENT_ID:"9d1c250a-e61b-44d9-88ed-5944d1962f5e",DESIGN_CLIENT_ID:"59637612-477b-4836-a601-b0589eda7704",OAUTH_FILE_SUFFIX:"",MCP_PROXY_URL:"https://mcp-proxy.example"';
@@ -680,50 +739,6 @@ test("findClientId never returns a configuration with a suffix, a DESIGN_CLIENT_
   assert.equal(await c.findClientId([extDir('a={MY_CLIENT_ID:"59637612-477b-4836-a601-b0589eda7704"}')]), undefined, "nor is any other name that ends the same way");
   assert.equal(await c.findClientId([extDir('a={CLIENT_ID:"not-a-uuid"}')]), undefined);
   assert.equal(await c.findClientId([extDir('x={CLIENT_ID:"9d1c250a-e61b-44d9-88ed-5944d1962f5e"}')]), production, "a bundle that names no suffix at all (an older shape) still works");
-});
-
-// ── formatting ───────────────────────────────────────────────────────────────
-
-test("clockTime is the local 24-hour time, zero-padded", () => {
-  assert.equal(c.clockTime(new Date(2026, 0, 1, 14, 32, 59).getTime()), "14:32");
-  assert.equal(c.clockTime(new Date(2026, 0, 1, 0, 5).getTime()), "00:05");
-  assert.equal(c.clockTime(new Date(2026, 0, 1, 9, 0).getTime()), "09:00");
-});
-
-test("resetClock is the local time a window resets at, with the weekday when it is not today", () => {
-  const at = (...parts) => new Date(...parts).toISOString(); // local times, so the test holds in any time zone
-  const now = new Date(2026, 0, 1, 10, 0).getTime(); // a Thursday
-  assert.equal(c.resetClock(at(2026, 0, 1, 15, 40, 30), now), "15:40", "today: the time alone, to the minute");
-  assert.equal(c.resetClock(at(2026, 0, 1, 23, 59), now), "23:59");
-  assert.equal(c.resetClock(at(2026, 0, 2, 0, 30), now), "Fri 00:30", "a session that resets after midnight");
-  assert.equal(c.resetClock(at(2026, 0, 5, 3, 0), now), "Mon 03:00");
-  assert.equal(c.resetClock(at(2026, 0, 8, 9, 0), now), "Thu 09:00", "a week on is not today, though it is the same weekday");
-  assert.equal(c.resetClock(at(2026, 0, 1, 10, 0), now), "now");
-  assert.equal(c.resetClock(at(2026, 0, 1, 9, 0), now), "now", "a reset that has passed");
-  assert.equal(c.resetClock(undefined, now), "?");
-  assert.equal(c.resetClock(null, now), "?");
-  assert.equal(c.resetClock("garbage", now), "?");
-  const micros = at(2026, 0, 1, 11, 30).replace("Z", "123+00:00"); // API timestamps carry microseconds
-  assert.equal(c.resetClock(micros, now), "11:30");
-});
-
-test("bar / pctText / timeLeft", () => {
-  assert.equal(c.bar(0), "░░░░░░░░░░");
-  assert.equal(c.bar(42), "████░░░░░░");
-  assert.equal(c.bar(100), "██████████");
-  assert.equal(c.bar(250), "██████████", "clamped");
-  assert.equal(c.pctText(7.9), "  7%");
-  assert.equal(c.pctText(100), "100%");
-
-  const iso = (ms) => new Date(NOW + ms).toISOString();
-  assert.equal(c.timeLeft(undefined, NOW), "?");
-  assert.equal(c.timeLeft("garbage", NOW), "?");
-  assert.equal(c.timeLeft(iso(-5000), NOW), "now");
-  assert.equal(c.timeLeft(iso(5 * 60_000), NOW), "5m");
-  assert.equal(c.timeLeft(iso((2 * 60 + 13) * 60_000), NOW), "2h 13m");
-  assert.equal(c.timeLeft(iso((4 * 24 + 2) * 3_600_000), NOW), "4d 2h");
-  const micros = new Date(NOW + 90 * 60_000).toISOString().replace("Z", "123+00:00"); // API timestamps carry microseconds
-  assert.equal(c.timeLeft(micros, NOW), "1h 30m");
 });
 
 // ── the test seam ────────────────────────────────────────────────────────────

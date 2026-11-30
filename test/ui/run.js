@@ -152,7 +152,7 @@ const scenarios = {
       await screenshot(page, "no-login-bar");
 
       const tooltip = await hoverTooltip(page, item, "no-login");
-      assert.match(tooltip, /No Claude Code login found on this machine/);
+      assert.match(tooltip, /No Claude Code login found/);
       assert.match(tooltip, /Refresh Now/);
       assert.doesNotMatch(tooltip, /Open Usage in Browser|Open Credentials File/, "the hover has only the quick actions");
       assert.match(tooltip, /\bSettings\b/);
@@ -183,7 +183,7 @@ const scenarios = {
       assert.equal((await item.innerText()).trim(), "!", "the item shows the expired mark");
 
       const tooltip = await hoverTooltip(page, item, "expired");
-      assert.match(tooltip, /stored Claude token has expired/);
+      assert.match(tooltip, /Token expired/);
       assert.match(tooltip, /Refresh Now/);
 
       const menu = (await clickMenu(page, item, "expired")).join("\n");

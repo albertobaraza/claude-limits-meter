@@ -4,7 +4,8 @@
 //
 //   npm run smoke
 
-const { ClaudeClient, defaultOptions, bar, pctText, timeLeft } = require("../out/claude.js");
+const { ClaudeClient, defaultOptions } = require("../out/claude.js");
+const { bar, pct, timeLeft } = require("../out/format.js");
 
 async function main() {
   const client = new ClaudeClient(
@@ -28,8 +29,8 @@ async function main() {
 
   const usage = await client.fetchUsage(token.token);
   for (const [label, w] of [["5h", usage.five_hour], ["7d", usage.seven_day]]) {
-    const pct = w?.utilization ?? 0;
-    console.log(`${label}: ${bar(pct)} ${pctText(pct)}   resets in ${timeLeft(w?.resets_at)}`);
+    const used = w?.utilization ?? 0;
+    console.log(`${label}: ${bar(used)} ${pct(used).padStart(4)}   resets in ${timeLeft(w?.resets_at)}`);
   }
   return 0;
 }

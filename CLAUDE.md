@@ -42,13 +42,15 @@ from here without stripping them first**, or it installs into the developer's ow
 
 ## Architecture
 
-Seven modules in `src/`, six of them with no `vscode` import so plain node tests them:
+Nine modules in `src/`, eight of them with no `vscode` import so plain node tests them:
 
 - **`claude.ts`**: where the login is read from (macOS Keychain, then `~/.claude/.credentials.json`; the file only on
-  Linux, Windows, WSL and remote hosts), the opt-in token renewal, the usage request, and the formatting helpers
-  (`bar`, `pctText`, `timeLeft`). `ClaudeClient` takes every environment-dependent thing (paths, URLs, platform, `exec`,
+  Linux, Windows, WSL and remote hosts), the opt-in token renewal, the usage request, and finding Claude Code's OAuth
+  client id (`clientIdLookup`, which reads Claude Code's bundle again only when its installed folders change). `ClaudeClient` takes every environment-dependent thing (paths, URLs, platform, `exec`,
   clock) as an option, which is how the tests run it against a mock server and a stubbed `security` command.
-- **`state.ts`**: the `State` (`loading | ok | noCreds | expired | rateLimited | error`, plus the last good reading) and
+- **`state.ts`**: the `State`, a union by `status` (`loading | ok | noCreds | expired | rateLimited | error`, each with only
+  the fields it needs, the last good reading among them), `CHECK_GAP_MS`/`checkAllowedAt` (how soon a click or a program may
+  check again), and
   `check()`, which turns one request into the next state and never throws. With a `Sharing` it first asks the store what
   the other windows found (a wait they are in, a reading they just took) and tells it what this request found.
   `adoptShared()` is the same without a request: what a window shows after another one wrote the file.
@@ -57,6 +59,10 @@ Seven modules in `src/`, six of them with no `vscode` import so plain node tests
   `loginId` (a truncated SHA-256 of the access token), and `watchSharedFile()`, which tells a window the file changed so
   that even an unfocused one shows the newest reading. Best effort: a failure reads as "nothing known".
 - **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings.
+- **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `resetClock`, `duration`, `span`, `timeLeft`), shared by
+  `view.ts` and `cli.ts`.
+- **`util.ts`**: `isObject`/`isNumber` for untrusted JSON and `replaceFile` (write-then-rename under an unguessable
+  temporary name), used by `shared.ts`, `export.ts` and `claude.ts`. Node built-ins only.
 - **`export.ts`**: what other programs on the machine may read and ask for, when the user switched on `commandLine`
   (off by default, user-only): `stateDir()` (the platform's state folder, not VS Code's storage) and `UsageExport`, the
   three files in it: `usage.json` (the reading alone, written after every check, removed with no login), `refresh-request`
@@ -81,8 +87,8 @@ the UI side.
 - **The login is re-read on every check**, so a token Claude Code renewed meanwhile is picked up with no action here.
 - **The shared file holds no token**, only readings, a wait and `loginId` (a one-way fingerprint). A record is used only
   for the login it was written for, and a bad file is read as empty. Keep it that way: it is not a place for credentials.
-- **The command line never touches a login.** `export.ts` and `cli.ts` do not import `claude.ts` (a unit test reads their
-  `require`s), the usage file has no `loginId`, and the only thing a program can make the extension do is one ordinary
+- **The command line never touches a login.** `export.ts` and `cli.ts` do not import `claude.ts`, only `format.ts` and
+  `util.ts` (a unit test reads their `require`s), the usage file has no `loginId`, and the only thing a program can make the extension do is one ordinary
   check, a minute after the last one at the earliest (`requestAllowedAt`) and never during a 429 wait. `commandLine` is
   read from User settings only, like renewal: it makes the extension write outside its storage folder.
 - **No runtime dependencies.** `devDependencies` only. A new runtime dependency needs a reason in the PR.

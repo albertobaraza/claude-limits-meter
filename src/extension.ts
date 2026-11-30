@@ -1,22 +1,19 @@
 // The VS Code side: a status-bar item, a timer, the commands and the settings. What is shown
 // is decided in state.ts / view.ts and the credentials and API in claude.ts, all testable without VS Code.
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { CREDS_PATH, ClaudeClient, SafeError, defaultOptions, findClientId, testOverrides } from "./claude";
+import { CREDS_PATH, ClaudeClient, SafeError, clientIdLookup, defaultOptions, testOverrides } from "./claude";
 import { UsageExport, stateDir } from "./export";
-import { FileSharedStore, watchSharedFile } from "./shared";
+import { FileSharedStore, watchFile } from "./shared";
 import {
+  CHECK_GAP_MS,
   INITIAL_STATE,
-  MIN_POLL_SECONDS,
-  MIN_REFRESH_GAP_MS,
   adoptShared,
   check,
+  checkAllowedAt,
   nextPollDelay,
   pollIntervalMs,
-  refreshAllowedAt,
-  requestAllowedAt,
   retryAt,
   userSetting,
   type State,
@@ -89,26 +86,17 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     }
     return value;
   };
+  /** A user-only switch: only a real `true` turns it on (a hand-edited string "false" does not). */
+  const userFlag = (key: string) => userOnly<unknown>(key, false) === true;
 
   // ── client id (only needed when refreshing an expired token is switched on) ──
+  const lookUpClientId = clientIdLookup();
   async function resolveClientId(): Promise<string> {
     const override = userOnly<string>("clientId", "").trim();
     if (override) return override;
 
-    const dirs: string[] = [];
-    const claudeCode = vscode.extensions.getExtension("anthropic.claude-code");
-    if (claudeCode) dirs.push(claudeCode.extensionPath);
-    // Installed extensions are siblings of this one; covers Claude Code being hidden from the API.
-    const parent = path.dirname(context.extensionPath);
-    try {
-      const siblings = (await fs.readdir(parent))
-        .filter((d) => d.startsWith("anthropic.claude-code-"))
-        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-      dirs.push(...siblings.map((d) => path.join(parent, d)));
-    } catch {
-      // parent not readable; fall through
-    }
-    const id = await findClientId(dirs);
+    const known = vscode.extensions.getExtension("anthropic.claude-code")?.extensionPath;
+    const id = await lookUpClientId(path.dirname(context.extensionPath), known);
     if (!id) {
       throw new SafeError(
         "Claude Code extension not found, so the OAuth client id is unknown. " +
@@ -118,7 +106,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     return id;
   }
 
-  let renewalOn = userOnly<boolean>("refreshExpiredToken", false) === true;
+  let renewalOn = userFlag("refreshExpiredToken");
 
   // What other programs on this machine may read and ask for (export.ts), when the user switched it on. It makes the extension
   // write outside its own storage folder and take requests from whatever runs as the user, so, like renewal, it is the user's
@@ -130,7 +118,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const client = new ClaudeClient({
     ...defaultOptions({
       userAgent: `claude-limits-meter/${context.extension.packageJSON.version}`,
-      refreshEnabled: () => userOnly<boolean>("refreshExpiredToken", false) === true, // only a real `true`: the string "false" is not
+      refreshEnabled: () => userFlag("refreshExpiredToken"),
       clientId: resolveClientId,
       onNote: logLine,
       onWarn: (message) => {
@@ -143,33 +131,39 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   });
 
   // ── rendering ──
+  const hoverCommands = { refresh: CMD_REFRESH, openSettings: CMD_OPEN_SETTINGS };
   function render() {
-    const commands = { refresh: CMD_REFRESH, openSettings: CMD_OPEN_SETTINGS };
-    const plain = statusView(state, commands, Date.now(), {
+    const plain = statusView(state, hoverCommands, Date.now(), {
       showWeekly: cfg().get<boolean>("showWeekly", false),
       showResetTime: cfg().get<boolean>("showResetTime", false),
       resetTimeFormat: cfg().get<ResetTimeFormat>("resetTimeFormat", "timeLeft"),
     });
     const view = dev ? devView(plain) : plain;
-    item.text = view.text;
-    item.color = view.warn ? new vscode.ThemeColor("terminal.ansiYellow") : undefined;
-    item.accessibilityInformation = { label: view.accessibility };
+    // Every setter is a message to the window, so only what changed is set: the minute's redraw is mostly a no-op.
+    if (item.text !== view.text) item.text = view.text;
+    if (!!item.color !== view.warn) item.color = view.warn ? new vscode.ThemeColor("terminal.ansiYellow") : undefined;
+    if (item.accessibilityInformation?.label !== view.accessibility) item.accessibilityInformation = { label: view.accessibility };
     if (view.markdown === shownTooltip) return;
     shownTooltip = view.markdown;
     const tooltip = new vscode.MarkdownString(view.markdown, true);
-    tooltip.isTrusted = { enabledCommands: [CMD_REFRESH, CMD_OPEN_SETTINGS] };
+    tooltip.isTrusted = { enabledCommands: Object.values(hoverCommands) };
     item.tooltip = tooltip;
   }
 
   // ── polling ──
+  /** The gap (see `CHECK_GAP_MS`) of the check in flight. */
+  let inFlightGapMs = 0;
   /**
-   * `reuseWithinMs`: a reading another window took less than this long ago is shown instead of asking again. The interval
-   * for the timer; less when somebody asked (the user, or a program through the command line) and wants a fresher one.
+   * One check, for somebody who wants a reading no older than `gapMs`: one another window took within it is shown instead of
+   * asking again. The interval for the timer; less when the user or a program asked for a fresher one. Joins a check in flight
+   * that is as strict, and follows one that is not, since that one may settle for an older reading.
    */
-  function poll(reuseWithinMs = intervalMs()): Promise<void> {
-    inFlight ??= (async () => {
+  function poll(gapMs = intervalMs()): Promise<void> {
+    if (inFlight) return gapMs < inFlightGapMs ? inFlight.then(() => poll(gapMs)) : inFlight;
+    inFlightGapMs = gapMs;
+    inFlight = (async () => {
       lastPollAt = Date.now();
-      state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs });
+      state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs: gapMs });
       if (disposed) return;
       render();
       if (commandLineOn) await exported.publish(state);
@@ -178,6 +172,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     });
     return inFlight;
   }
+
+  /** How long until a check that keeps `gapMs` after the last one may reach the API; 0 or less when it may now. */
+  const waitBefore = (gapMs: number) => checkAllowedAt(state, lastPollAt, gapMs) - Date.now();
 
   /**
    * Another window wrote the shared file: show what it found out, with no request of our own. This is what keeps a window that
@@ -208,7 +205,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   async function refreshNow() {
     // Clicking Refresh over and over must not hammer the API (it answers 429): within the minimum gap, or
     // while rate limited, show what we have and say when the next real check can happen.
-    const waitMs = refreshAllowedAt(state, lastPollAt) - Date.now();
+    const waitMs = waitBefore(CHECK_GAP_MS.refresh);
     if (waitMs > 0) {
       logLine(`Refresh skipped: the next request may be sent in ${Math.ceil(waitMs / 1000)}s`);
       vscode.window.setStatusBarMessage(`Claude Limits Meter: next check in ${Math.ceil(waitMs / 1000)}s`, 3000);
@@ -216,7 +213,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       return;
     }
     item.text = "$(sync~spin) …";
-    await poll(MIN_REFRESH_GAP_MS);
+    await poll(CHECK_GAP_MS.refresh);
     schedule();
   }
 
@@ -227,20 +224,27 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
    * is written to the usage file by `poll`, which is where the program is looking.
    */
   async function answerRequest() {
-    if (disposed || !commandLineOn || !(await exported.claimRequest())) return;
-    const waitMs = requestAllowedAt(state, lastPollAt) - Date.now();
+    if (disposed || !commandLineOn) return;
+    // Decided before taking the request: one this window may not answer stays there for another window that may.
+    const waitMs = waitBefore(CHECK_GAP_MS.request);
     if (waitMs > 0 && !inFlight) {
-      logLine(`Command-line request not answered: the next request may be sent in ${Math.ceil(waitMs / 1000)}s`);
+      logLine(`Command-line request left for another window: this one may ask again in ${Math.ceil(waitMs / 1000)}s`);
       return;
     }
+    if (!(await exported.claimRequest())) return;
     logLine("Command-line request: checking");
-    await poll(MIN_POLL_SECONDS * 1000);
+    await poll(CHECK_GAP_MS.request);
     schedule();
   }
 
-  /** Follows the `commandLine` setting: the folder, its launcher and the watch for requests exist only while it is on. */
-  async function applyCommandLine() {
-    const on = userOnly<boolean>("commandLine", false) === true;
+  /**
+   * Follows the `commandLine` setting: the folder, its launcher and the watch for requests exist only while it is on. One
+   * change at a time, so a quick on-then-off cannot have the "on" half finish after the "off" half removed the folder.
+   */
+  let commandLineChange = Promise.resolve();
+  const applyCommandLine = () => (commandLineChange = commandLineChange.then(followCommandLineSetting));
+  async function followCommandLineSetting() {
+    const on = userFlag("commandLine");
     if (on === commandLineOn || disposed) return;
     commandLineOn = on;
     if (!on) {
@@ -252,7 +256,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     }
     const installed = await exported.installLauncher(path.join(context.extensionPath, "out", "cli.js"));
     logLine(installed ? `Command line switched on: ${exported.launcherFile}` : `Could not write ${exported.launcherFile}`);
-    stopWatchingRequests = watchSharedFile(exported.requestFile, () => void answerRequest());
+    stopWatchingRequests = watchFile(exported.requestFile, () => void answerRequest());
     await inFlight; // a check that began before the setting was on has not written its reading
     if (commandLineOn && !disposed) await exported.publish(state);
     void answerRequest(); // one left while no window was there to see it
@@ -295,7 +299,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     await picked?.run?.();
   }
 
-  const stopWatching = watchSharedFile(sharedFile, () => void followOtherWindows());
+  const stopWatching = watchFile(sharedFile, () => void followOtherWindows());
   // The hover counts down to each reset, so it is drawn again every minute: with the window unfocused, or while Claude is rate
   // limiting us, no check may come for a long time, and the minutes it shows would only be right at the last one.
   const clock = setInterval(render, 60_000);
@@ -319,8 +323,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     vscode.commands.registerCommand(CMD_OPEN_SETTINGS, openSettings),
     vscode.window.onDidChangeWindowState((s) => {
       // catch up right away when the window comes back after skipped polls
-      const now = Date.now();
-      if (s.focused && now - lastPollAt >= intervalMs() && now >= retryAt(state)) void poll().then(schedule);
+      if (s.focused && waitBefore(intervalMs()) <= 0) void poll().then(schedule);
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(`${SETTINGS}.pollIntervalSeconds`)) schedule();
@@ -328,7 +331,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       if (e.affectsConfiguration(`${SETTINGS}.commandLine`)) void applyCommandLine();
       if (e.affectsConfiguration(`${SETTINGS}.refreshExpiredToken`)) {
         // Only the user's own value counts (see userOnly): a repository rewriting its settings file is not a reason to check.
-        const on = userOnly<boolean>("refreshExpiredToken", false) === true;
+        const on = userFlag("refreshExpiredToken");
         if (on !== renewalOn) {
           renewalOn = on;
           void refreshNow();

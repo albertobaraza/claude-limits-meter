@@ -12,7 +12,7 @@ const {
   SESSION_ICON,
   WEEK_ICON,
 } = require("../../out/view.js");
-const { resetClock } = require("../../out/claude.js");
+const { resetClock } = require("../../out/format.js");
 
 const NOW = Date.parse("2026-01-01T00:00:00Z");
 const COMMANDS = { refresh: "ext.refresh", openSettings: "ext.openSettings" };
@@ -48,7 +48,6 @@ test("showWeekly puts the 7-day week next to the 5-hour session in the status-ba
   // The rate limit's clock is not the sparkle: it says the reading is held back, so it stays in front of the icons.
   assert.equal(both({ status: "rateLimited", snapshot: SNAPSHOT, retryAt: NOW + 1000 }).text, "$(clock) $(watch) 42% · $(calendar) 18%");
   assert.equal(both({ status: "rateLimited", retryAt: NOW + 1000 }).text, "$(clock) …", "no reading yet");
-  assert.equal(both({ status: "ok" }).text, "$(watch) 0% · $(calendar) 0%");
   // The states that show a symbol instead of numbers are the same with the setting on.
   for (const status of ["loading", "noCreds", "expired", "error"]) {
     const state = { status, snapshot: SNAPSHOT, error: "x" };
@@ -78,7 +77,6 @@ test("showResetTime puts the time until each shown window resets after its usage
   const noReset = { status: "ok", snapshot: { ...SNAPSHOT, fiveHourReset: null, sevenDayReset: "not a date" } };
   assert.equal(text(noReset, { showResetTime: true, showWeekly: true }), "$(watch) 42% · $(calendar) 18%");
   assert.equal(text({ status: "ok", snapshot: { ...SNAPSHOT, fiveHourReset: undefined } }, { showResetTime: true }), "$(sparkle) 42%");
-  assert.equal(text({ status: "ok" }, { showResetTime: true, showWeekly: true }), "$(watch) 0% · $(calendar) 0%");
   // The states that show a symbol instead of numbers, and the hover, are the same with the setting on.
   for (const status of ["loading", "noCreds", "expired", "error"]) {
     const state = { status, snapshot: SNAPSHOT, error: "x" };
@@ -164,7 +162,6 @@ test("a screen reader hears the reading in words, both windows and their resets,
     "Claude usage: session 42%, reset time unknown; week 18%, reset time unknown",
   );
   assert.equal(label(ok, {}, Date.parse("2026-01-01T02:13:00Z")), "Claude usage: session 42%, resets now; week 18%, resets in 3d 23h");
-  assert.equal(label({ status: "ok" }), "Claude usage: session 0%, reset time unknown; week 0%, reset time unknown");
   assert.equal(label({ status: "loading" }), "Claude usage: loading");
   assert.equal(label({ status: "noCreds" }), "Claude usage: no Claude Code login found");
   assert.equal(label({ status: "expired", snapshot: SNAPSHOT }), "Claude usage: the stored token has expired");
@@ -195,7 +192,6 @@ test("a text with no number in it is never flagged, however high the old reading
   for (const status of ["loading", "noCreds", "expired", "error"]) {
     assert.equal(view({ status, snapshot: high, error: "x" }).warn, false, status);
   }
-  assert.equal(view({ status: "ok" }).warn, false, "no reading");
   assert.equal(view({ status: "rateLimited", retryAt: NOW + 1000 }).warn, false, "no reading yet");
 });
 
@@ -273,7 +269,7 @@ test("loading", () => {
 });
 
 test("noCreds says how to sign in, and shows no old reading", () => {
-  const { text, markdown } = view({ status: "noCreds", snapshot: SNAPSHOT });
+  const { text, markdown } = view({ status: "noCreds" });
   assert.equal(text, "$(sparkle) no login");
   assert.match(markdown, /No Claude Code login found/);
   assert.doesNotMatch(markdown, /\| \$\(watch\) Session \|/);
@@ -303,7 +299,7 @@ test("a rate limit shows no countdown, which read \"0m\" for the last minute of 
     // A button's name is not in the sentence: "Refresh Now" appears once, as the link in the footer.
     assert.equal(hover.match(/Refresh Now/g).length, 1, `hover, ${left} ms left`);
     const notice = menuEntries(state, NOW).find((e) => e.label === "$(clock) Rate limited");
-    assert.equal(notice.description, "retrying automatically", `menu, ${left} ms left`);
+    assert.match(notice.detail, /retry automatically/, `menu, ${left} ms left`);
   }
 });
 
@@ -323,14 +319,14 @@ test("the menu says Claude is rate limiting and that it retries by itself, betwe
       "$(gear) Settings",
     ],
   );
-  assert.equal(entries[2].description, "retrying automatically");
+  assert.equal(entries[2].detail, "Claude is rate limiting requests. The extension will retry automatically.");
   assert.equal(entries[2].action, undefined, "informational");
 });
 
 test("error shows the message and the last reading if there is one", () => {
   const withReading = view({ status: "error", error: "Usage fetch failed: HTTP 500", snapshot: SNAPSHOT });
   assert.equal(withReading.text, "$(sparkle) ✗");
-  assert.match(withReading.markdown, /\$\(error\) Usage fetch failed: HTTP 500/);
+  assert.match(withReading.markdown, /\$\(error\) \*\*Error\.\*\* Usage fetch failed: HTTP 500/);
   assert.match(withReading.markdown, /\| \$\(watch\) Session \|/);
   assert.doesNotMatch(view({ status: "error", error: "x" }).markdown, /\| \$\(watch\) Session \|/);
 });
@@ -395,9 +391,27 @@ test("the menu explains a state that needs it, as plain text, between the usage 
   const error = menuEntries({ status: "error", error: "Usage fetch failed: HTTP 500", snapshot: SNAPSHOT }, NOW)[2];
   assert.equal(error.label, "$(error) Error");
   assert.equal(error.detail, "Usage fetch failed: HTTP 500", "the message as it is, not escaped for Markdown");
-  assert.equal(menuEntries({ status: "error" }, NOW)[1].detail, "Unknown error");
 
   assert.equal(labels({ status: "ok", snapshot: SNAPSHOT }).length, 8, "an ok state needs no explanation");
+});
+
+test("the hover and the menu say the same thing about a state, as Markdown in one and plain text in the other", () => {
+  const states = [
+    { status: "loading" },
+    { status: "noCreds" },
+    { status: "expired", snapshot: SNAPSHOT },
+    { status: "rateLimited", snapshot: SNAPSHOT, retryAt: NOW + 60_000, rateLimitStreak: 1 },
+    { status: "error", error: "Usage fetch failed: HTTP 500" },
+  ];
+  for (const state of states) {
+    const line = view(state).markdown.split("\n\n")[1];
+    const [, icon, title] = /^\$\(([^)]+)\) \*\*(.+?)\.?\*\*/.exec(line);
+    const entry = menuEntries(state, NOW).find((e) => e.label === `$(${icon}) ${title}`);
+    assert.ok(entry, `${state.status}: the menu has the hover's "${title}"`);
+    if (entry.detail) assert.ok(line.replace(/`/g, "").endsWith(entry.detail), `${state.status}: ${line}`);
+  }
+  assert.equal(view({ status: "noCreds" }).markdown.split("\n\n")[1], "$(warning) **No Claude Code login found.** Sign in to Claude Code first: run `claude` in a terminal and authenticate.");
+  assert.equal(view({ status: "loading" }).markdown.split("\n\n")[1], "$(sync~spin) **Loading…**");
 });
 
 test("the usage page is Claude's own settings page, over https, and the click menu offers to open it in every state", () => {

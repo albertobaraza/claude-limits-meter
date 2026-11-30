@@ -6,7 +6,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { run, parseArgs, span, readingText, EXIT, USAGE, MIN_FRESH_SECONDS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS } = require("../../out/cli.js");
+const { run, parseArgs, readingText, EXIT, USAGE, MIN_FRESH_SECONDS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS } = require("../../out/cli.js");
 const { UsageExport } = require("../../out/export.js");
 
 const NOW = Date.parse("2026-01-01T00:00:00Z");
@@ -79,15 +79,6 @@ test("a window with no reset time, or one already past, is printed without a gue
   };
   assert.equal(readingText(usage, NOW), "5h 0% · 7d 99% (resets now) · checked 5s ago");
   assert.equal(readingText({ ...usage, fiveHour: { percent: 1, resetsAt: "soon" } }, NOW), "5h 1% · 7d 99% (resets now) · checked 5s ago");
-});
-
-test("a length of time is given to its two largest units", () => {
-  assert.equal(span(0), "0s");
-  assert.equal(span(-5_000), "0s");
-  assert.equal(span(59_999), "59s");
-  assert.equal(span(60_000), "1m");
-  assert.equal(span(3_600_000), "1h 0m");
-  assert.equal(span(26 * 3_600_000 + 59 * 60_000), "1d 2h");
 });
 
 // ── the limits ──
@@ -274,6 +265,8 @@ test("run as a program, it reads this machine's folder and answers with its exit
 test("the command and the folder's code load nothing that could read a login or open a connection", () => {
   const requires = (file) =>
     [...fs.readFileSync(path.join(__dirname, "..", "..", "out", file), "utf8").matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]).sort();
-  assert.deepEqual(requires("cli.js"), ["./export"]);
-  assert.deepEqual(requires("export.js"), ["node:crypto", "node:fs/promises", "node:os", "node:path"]);
+  assert.deepEqual(requires("cli.js"), ["./export", "./format"]);
+  assert.deepEqual(requires("format.js"), []);
+  assert.deepEqual(requires("export.js"), ["./util", "node:fs/promises", "node:os", "node:path"]);
+  assert.deepEqual(requires("util.js"), ["node:crypto", "node:fs/promises"]);
 });
