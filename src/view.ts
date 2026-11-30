@@ -1,7 +1,7 @@
 // How a State looks: the status-bar text, the hover tooltip (Markdown) and the click menu.
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
-import { bar, clockTime, pctText, resetClock, timeLeft } from "./claude";
+import { bar, clockTime, pct, resetClock, timeLeft } from "./format";
 import type { Snapshot, State } from "./state";
 
 export const SETTINGS = "claudeLimitsMeter";
@@ -93,9 +93,9 @@ function resetBoth(reset: string | null | undefined, now: number): { left: strin
  */
 function summaryTable(s: Snapshot, now: number): string {
   // A reset with no clock time leaves its last two cells empty, dot included, rather than a dot pointing at nothing.
-  const row = (label: string, pct: number, reset: string | null | undefined) => {
+  const row = (label: string, used: number, reset: string | null | undefined) => {
     const { left, at } = resetBoth(reset, now);
-    return `| ${label} | · | **${pctText(pct).trim()}** | · | ${left} | ${at ? "·" : ""} | ${at ?? ""} |`;
+    return `| ${label} | · | **${pct(used)}** | · | ${left} | ${at ? "·" : ""} | ${at ?? ""} |`;
   };
   return [
     "| | | | | | | |",
@@ -113,13 +113,13 @@ function summaryTable(s: Snapshot, now: number): string {
  * hover still says "?". The time left counts down with the extension's once-a-minute render.
  */
 function usageText(
-  s: Partial<Snapshot>,
+  s: Snapshot,
   now: number,
   { showWeekly = false, showResetTime = false, resetTimeFormat }: ViewOptions,
 ): string {
-  const one = (pct: number | undefined, reset: string | null | undefined) => {
+  const one = (used: number, reset: string | null | undefined) => {
     const left = showResetTime ? resetText(reset, now, resetTimeFormat) : undefined;
-    return `${Math.trunc(pct ?? 0)}%${left && left !== "?" ? ` (${left})` : ""}`;
+    return `${pct(used)}${left && left !== "?" ? ` (${left})` : ""}`;
   };
   const five = one(s.fiveHour, s.fiveHourReset);
   return showWeekly ? `${SESSION_ICON} ${five} · ${WEEK_ICON} ${one(s.sevenDay, s.sevenDayReset)}` : five;
@@ -127,10 +127,9 @@ function usageText(
 
 /**
  * The reading in words for a screen reader: both windows, whatever the text shows, with when each resets in the chosen
- * format ("resets in 2h 13m", "resets at Mon 03:00"). The numbers are the text's (truncated), and a reading not yet taken is
- * 0% as in the text.
+ * format ("resets in 2h 13m", "resets at Mon 03:00"). The numbers are the text's (truncated).
  */
-function readingInWords(s: Partial<Snapshot>, now: number, format: ResetTimeFormat | undefined): string {
+function readingInWords(s: Snapshot, now: number, format: ResetTimeFormat | undefined): string {
   const resets = (reset: string | null | undefined) => {
     const left = resetText(reset, now, format);
     if (left === "?") return "reset time unknown";
@@ -138,8 +137,8 @@ function readingInWords(s: Partial<Snapshot>, now: number, format: ResetTimeForm
     return format === "clockTime" ? `resets at ${left}` : `resets in ${left}`;
   };
   return (
-    `session ${Math.trunc(s.fiveHour ?? 0)}%, ${resets(s.fiveHourReset)}; ` +
-    `week ${Math.trunc(s.sevenDay ?? 0)}%, ${resets(s.sevenDayReset)}`
+    `session ${pct(s.fiveHour)}, ${resets(s.fiveHourReset)}; ` +
+    `week ${pct(s.sevenDay)}, ${resets(s.sevenDayReset)}`
   );
 }
 
@@ -157,13 +156,81 @@ function accessibilityLabel(state: State, now: number, format: ResetTimeFormat |
     case "error":
       return "Claude usage: the check failed, hover for the reason";
     case "ok":
-      return `Claude usage: ${readingInWords(s ?? {}, now, format)}`;
+      return `Claude usage: ${readingInWords(state.snapshot, now, format)}`;
   }
 }
 
 /** Text for the trusted tooltip: one line (a newline could start a fence, a heading or a list) with every Markdown mark escaped. */
 export function escapeMarkdown(s: string): string {
   return s.replace(/\s+/g, " ").replace(/[\\`*_{}[\]()#+\-.!|<>~=&$]/g, "\\$&");
+}
+
+/**
+ * What a state that needs explaining says, once for both places it is said: the hover, as Markdown, and the click menu, as
+ * plain text. `detail` is ours, with `code` in backticks (dropped in the menu), unless `fromOutside`: then it is somebody
+ * else's text (an error message), escaped in the hover and shown as it is in the menu.
+ */
+interface Notice {
+  icon: string;
+  title: string;
+  detail?: string;
+  fromOutside?: true;
+}
+
+function notice(state: State): Notice | undefined {
+  switch (state.status) {
+    case "loading":
+      return { icon: "sync~spin", title: "Loading…" };
+    case "noCreds":
+      return {
+        icon: "warning",
+        title: "No Claude Code login found",
+        detail: "Sign in to Claude Code first: run `claude` in a terminal and authenticate.",
+      };
+    case "expired":
+      return {
+        icon: "warning",
+        title: "Token expired",
+        detail:
+          "It renews the next time Claude Code is used, and this bar picks it up automatically. To renew it from here " +
+          `instead, enable \`${SETTINGS}.refreshExpiredToken\` (not available for the macOS Keychain).`,
+      };
+    case "rateLimited":
+      // No countdown: it rounds to whole minutes, so the last minute of a wait read "0m". Refresh Now is the button.
+      return { icon: "clock", title: "Rate limited", detail: "Claude is rate limiting requests. The extension will retry automatically." };
+    case "error":
+      return { icon: "error", title: "Error", detail: state.error, fromOutside: true };
+    case "ok":
+      return undefined;
+  }
+}
+
+/** A notice as one line of the hover: "$(warning) **Token expired.** It renews…". */
+function noticeMarkdown(n: Notice): string {
+  if (!n.detail) return `$(${n.icon}) **${n.title}**`;
+  return `$(${n.icon}) **${n.title}.** ${n.fromOutside ? escapeMarkdown(n.detail) : n.detail}`;
+}
+
+/** The status-bar text: the reading, or a word or mark that stands for no number ("…", "no login", "!", "✗"). */
+function statusText(state: State, now: number, options: ViewOptions): string {
+  switch (state.status) {
+    case "loading":
+      return "$(sparkle) …";
+    case "noCreds":
+      return "$(sparkle) no login";
+    case "expired":
+      return "$(sparkle) !";
+    case "rateLimited":
+      // The rate limit's clock stays even with the week's icons: it says something they do not.
+      return `$(clock) ${state.snapshot ? usageText(state.snapshot, now, options) : "…"}`;
+    case "error":
+      return "$(sparkle) ✗";
+    case "ok": {
+      // With the week shown, its icons mark the item well enough, so the sparkle goes and the text has two icons, not three.
+      const usage = usageText(state.snapshot, now, options);
+      return options.showWeekly ? usage : `$(sparkle) ${usage}`;
+    }
+  }
 }
 
 export function statusView(
@@ -173,55 +240,14 @@ export function statusView(
   options: ViewOptions = {},
 ): StatusView {
   const s = state.snapshot;
-  let text: string;
-  let body: string;
-  switch (state.status) {
-    case "loading":
-      text = "$(sparkle) …";
-      body = "Loading…";
-      break;
-    case "noCreds":
-      text = "$(sparkle) no login";
-      body =
-        "No Claude Code login found on this machine. Sign in to Claude Code first " +
-        "(run `claude` in a terminal and authenticate).";
-      break;
-    case "expired":
-      text = "$(sparkle) !";
-      body =
-        "The stored Claude token has expired. It renews the next time Claude Code is used, and this bar picks it " +
-        `up automatically. To renew it from here instead, enable \`${SETTINGS}.refreshExpiredToken\` ` +
-        "(not available for the macOS Keychain).";
-      break;
-    case "rateLimited":
-      text = `$(clock) ${s ? usageText(s, now, options) : "…"}`;
-      // No countdown: it rounds to whole minutes, so the last minute of a wait read "0m". The footer's Refresh Now link is the button.
-      body = "$(clock) Claude is rate limiting requests. The extension will retry automatically.";
-      break;
-    case "error":
-      text = "$(sparkle) ✗";
-      body = `$(error) ${escapeMarkdown(state.error ?? "Unknown error")}`;
-      break;
-    case "ok":
-      // With the week shown, its icons mark the item well enough, so the sparkle goes and the text has two icons, not three.
-      // The rate limit's clock stays: it says something the icons do not.
-      text = options.showWeekly ? usageText(s ?? {}, now, options) : `$(sparkle) ${usageText(s ?? {}, now, options)}`;
-      body = "";
-      break;
-  }
-
-  let markdown = `**Claude usage**${body ? `\n\n${body}` : ""}`;
-  if (
-    state.snapshot &&
-    (state.status === "ok" || state.status === "error" || state.status === "expired" || state.status === "rateLimited")
-  ) {
-    markdown += `\n\n${summaryTable(state.snapshot, now)}\n\n_Last checked: ${clockTime(state.snapshot.checkedAt)}_`;
-  }
+  const n = notice(state);
+  let markdown = `**Claude usage**${n ? `\n\n${noticeMarkdown(n)}` : ""}`;
+  if (s) markdown += `\n\n${summaryTable(s, now)}\n\n_Last checked: ${clockTime(s.checkedAt)}_`;
   markdown += `\n\n[Refresh Now](command:${commands.refresh}) · [Settings](command:${commands.openSettings})`;
-  // Only a state whose text shows a reading: "!", "✗", "no login" and "…" stand for no number, so they are not coloured.
+  // Only a state whose text shows a reading is coloured.
   const showsReading = state.status === "ok" || state.status === "rateLimited";
   const warn = showsReading && s !== undefined && (s.fiveHour >= WARN_PCT || s.sevenDay >= WARN_PCT);
-  return { text, markdown, warn, accessibility: accessibilityLabel(state, now, options.resetTimeFormat) };
+  return { text: statusText(state, now, options), markdown, warn, accessibility: accessibilityLabel(state, now, options.resetTimeFormat) };
 }
 
 /** The view of a development build (F5 or a test host), marked so it is not mistaken for the installed extension. */
@@ -232,30 +258,6 @@ export function devView(view: StatusView): StatusView {
     markdown: `$(beaker) **Development build**, not the installed extension\n\n${view.markdown}`,
     accessibility: `Development build. ${view.accessibility}`,
   };
-}
-
-/** The line the menu adds under the usage when the state needs explaining (the hover has the same in Markdown). */
-function menuNotice(state: State): MenuEntry | undefined {
-  switch (state.status) {
-    case "noCreds":
-      return {
-        label: "$(warning) No Claude Code login found",
-        detail: "Sign in to Claude Code first: run claude in a terminal and authenticate.",
-      };
-    case "expired":
-      return {
-        label: "$(warning) Token expired",
-        detail:
-          "It renews the next time Claude Code is used. To renew it from here instead, enable " +
-          `${SETTINGS}.refreshExpiredToken (not available for the macOS Keychain).`,
-      };
-    case "rateLimited":
-      return { label: "$(clock) Rate limited", description: "retrying automatically" };
-    case "error":
-      return { label: "$(error) Error", detail: state.error ?? "Unknown error" };
-    default:
-      return undefined;
-  }
 }
 
 export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
@@ -269,14 +271,14 @@ export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
       const { left, at } = resetBoth(w.reset, now);
       entries.push({
         label: w.label,
-        description: `${bar(w.pct)} ${pctText(w.pct).trim()}   ⏱ ${left}${at ? ` · ${at}` : ""}`,
+        description: `${bar(w.pct)} ${pct(w.pct)}   ⏱ ${left}${at ? ` · ${at}` : ""}`,
       });
     }
   } else {
     entries.push({ label: "$(pulse) Usage", description: state.status === "noCreds" ? "no credentials" : "no reading yet" });
   }
-  const notice = menuNotice(state);
-  if (notice) entries.push(notice);
+  const n = notice(state);
+  if (n) entries.push({ label: `$(${n.icon}) ${n.title}`, detail: n.fromOutside ? n.detail : n.detail?.replace(/`/g, "") });
   if (s) entries.push({ label: "$(history) Last checked", description: clockTime(s.checkedAt) });
   entries.push(
     { label: "", separator: true },

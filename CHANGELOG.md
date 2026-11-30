@@ -4,6 +4,24 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-11-30
+
+### Changed
+
+- The extension's settings are now in three groups, in the order you are likely to need them: Display (`showWeekly`, `showResetTime`, `resetTimeFormat`, `pollIntervalSeconds`), Token renewal (`refreshExpiredToken`, `clientId`) and Command line (`commandLine`). Their descriptions are shorter, with a link to the README for the details.
+- The hover and the click menu now explain a state in the same words: a short title such as **Token expired** or **Rate limited**, then what to do about it. The menu also shows a Loading line while the first reading is on its way.
+- On macOS, checking the Keychain usually starts one `security` process per check instead of two.
+- With `refreshExpiredToken` on, the extension no longer re-reads Claude Code's files to find its client id every time renewal is tried. It looks again after Claude Code is updated.
+
+### Fixed
+
+- With several VS Code windows open, `claude-limits --fresh` could wait its whole time and give up. A window that was not allowed to check yet took the request without answering it. Now it leaves the request for a window that can answer.
+- A window could write an older reading over a newer one in the file `claude-limits` reads.
+- After you signed in to another Claude account, the previous account's usage could stay on the bar, and be shared with your other windows, until the next successful check.
+- Switching `claudeLimitsMeter.commandLine` on and quickly off again could leave its folder and command behind.
+- Clicking Refresh Now while an automatic check was already running could show a reading up to a minute old instead of a fresh one.
+- The `claude-limits` command said the extension had been updated or removed whenever it failed to start, even when that was not the cause.
+
 ## [0.10.0] - 2026-11-29
 
 ### Added

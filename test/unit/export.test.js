@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { UsageExport, stateDir, toUsage, parseUsage, launcherSource } = require("../../out/export.js");
-const { watchSharedFile } = require("../../out/shared.js");
+const { watchFile } = require("../../out/shared.js");
 
 const SNAPSHOT = {
   fiveHour: 36.4,
@@ -93,9 +93,10 @@ test("the usage file holds the reading and nothing of the login", async () => {
 test("the same reading is written once, a newer one replaces it, and a failure keeps the last one", async () => {
   const { files } = makeExport();
   await files.publish({ status: "ok", snapshot: SNAPSHOT });
-  fs.rmSync(files.usageFile);
+  const marked = { ...USAGE, fiveHour: { ...USAGE.fiveHour, percent: 99 } };
+  fs.writeFileSync(files.usageFile, JSON.stringify(marked));
   await files.publish({ status: "ok", snapshot: SNAPSHOT });
-  assert.equal(fs.existsSync(files.usageFile), false, "the reading already written is not written again");
+  assert.deepEqual(await files.read(), marked, "the reading already in the file is not written again");
 
   const newer = { ...SNAPSHOT, fiveHour: 50, checkedAt: SNAPSHOT.checkedAt + 60_000 };
   await files.publish({ status: "error", snapshot: newer, error: "x" });
@@ -103,6 +104,14 @@ test("the same reading is written once, a newer one replaces it, and a failure k
 
   await files.publish({ status: "loading" });
   assert.equal((await files.read()).fiveHour.percent, 50, "a state with no reading changes nothing");
+});
+
+test("a window holding an older reading does not write it over a newer one another window wrote", async () => {
+  const { files } = makeExport();
+  const newer = { ...SNAPSHOT, fiveHour: 50, checkedAt: SNAPSHOT.checkedAt + 60_000 };
+  await files.publish({ status: "ok", snapshot: newer });
+  await files.publish({ status: "error", snapshot: SNAPSHOT, error: "x" });
+  assert.equal((await files.read()).fiveHour.percent, 50);
 });
 
 test("with no login the usage file goes: its reading was for a login that is gone", async () => {
@@ -224,7 +233,7 @@ test("a request nobody answered is taken back", async () => {
 test("a window watching the folder is told of a request, and not of the usage file being written", async () => {
   const { files, dir } = makeExport();
   let calls = 0;
-  const stop = watchSharedFile(files.requestFile, () => calls++, 30);
+  const stop = watchFile(files.requestFile, () => calls++, 30);
   const until = async (what, ok) => {
     const end = Date.now() + 5_000;
     while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
@@ -282,9 +291,25 @@ test("a launcher whose extension is gone says so and cannot tell, instead of a s
   );
 });
 
+test("a launcher whose command fails to start says so, not that the extension is gone", async () => {
+  const { files, root } = makeExport();
+  const cli = path.join(root, "broken-cli.js");
+  fs.writeFileSync(cli, "this is not javascript (");
+  await files.installLauncher(cli);
+  assert.throws(
+    () => execFileSync(process.execPath, [files.launcherFile], { encoding: "utf8", stdio: "pipe" }),
+    (e) => {
+      assert.equal(e.status, 2);
+      assert.match(e.stderr, /could not start/);
+      assert.doesNotMatch(e.stderr, /updated or removed/);
+      return true;
+    },
+  );
+});
+
 test("the launcher's path is a JSON string: no character of it can end the literal", () => {
   const source = launcherSource('/a/"); process.exit(0); ("/cli.js');
-  assert.match(source, /require\("\/a\/\\"\); process\.exit\(0\); \(\\"\/cli\.js"\)\.main\(\);/);
+  assert.match(source, /const cli = "\/a\/\\"\); process\.exit\(0\); \(\\"\/cli\.js";/);
   assert.ok(source.startsWith("#!/usr/bin/env node\n"));
 });
 

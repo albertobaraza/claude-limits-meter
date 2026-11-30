@@ -2,7 +2,7 @@
   "name": "claude-limits-meter",
   "displayName": "Claude Limits Meter",
   "description": "Unofficial. Your Claude Code 5-hour session and 7-day weekly usage in the status bar. Works on Linux, macOS, Windows, WSL and remote hosts.",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "publisher": "albertobaraza",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -70,60 +70,81 @@
         "title": "Claude Limits Meter: Open Settings"
       }
     ],
-    "configuration": {
-      "title": "Claude Limits Meter",
-      "properties": {
-        "claudeLimitsMeter.pollIntervalSeconds": {
-          "type": "number",
-          "default": 60,
-          "minimum": 60,
-          "maximum": 86400,
-          "description": "Seconds between usage checks, from 60 to 86400 (a day). Checks are skipped while the VS Code window is unfocused."
-        },
-        "claudeLimitsMeter.showWeekly": {
-          "type": "boolean",
-          "default": false,
-          "description": "Show the 7-day weekly usage next to the 5-hour session in the status bar, a watch icon marking the session and a calendar icon the week. Off shows the 5-hour session alone."
-        },
-        "claudeLimitsMeter.showResetTime": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show when each window in the status bar resets, after its usage: by default how long until it does (for example \"42% (2h 13m)\", and with `#claudeLimitsMeter.showWeekly#` on, the week's after it as \"18% (4d 2h)\"), counting down once a minute, or the time it resets at (\"42% (15:40)\") with `#claudeLimitsMeter.resetTimeFormat#`. Off shows the usage alone."
-        },
-        "claudeLimitsMeter.resetTimeFormat": {
-          "type": "string",
-          "default": "timeLeft",
-          "enum": [
-            "timeLeft",
-            "clockTime"
-          ],
-          "enumItemLabels": [
-            "Time left",
-            "Reset time"
-          ],
-          "markdownEnumDescriptions": [
-            "How long until the window resets, for example \"42% (2h 13m)\" and \"18% (4d 2h)\".",
-            "The local time the window resets at, with the weekday when it is not today, for example \"42% (15:40)\" and \"18% (Mon 03:00)\"."
-          ],
-          "markdownDescription": "How `#claudeLimitsMeter.showResetTime#` shows when each window resets: the time left, or the local time it resets at. One or the other in the status bar; the hover and the click menu show both."
-        },
-        "claudeLimitsMeter.refreshExpiredToken": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Renew an expired Claude token from this extension instead of waiting for Claude Code to do it. Uses Claude Code's OAuth client id and writes the renewed login back to `~/.claude/.credentials.json`. Refresh tokens rotate, so if the write-back fails Claude Code may need you to sign in again. Not available for a login stored in the macOS Keychain (the extension never writes to it). Only read from your User settings: a value in a workspace's `.vscode/settings.json` is ignored."
-        },
-        "claudeLimitsMeter.clientId": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "OAuth client id used when `#claudeLimitsMeter.refreshExpiredToken#` is on. Leave empty to detect it from the installed Claude Code extension. Only read from your User settings: a value in a workspace's `.vscode/settings.json` is ignored."
-        },
-        "claudeLimitsMeter.commandLine": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Let scripts and coding agents on this computer read your usage. Keeps the last reading in a small file in your user state folder, with a `claude-limits` command beside it that says whether there is room and can ask this extension for a fresh reading (at most one a minute, even while VS Code is not focused). The command never reads your login. Switching this off removes the folder. Only read from your User settings: a value in a workspace's `.vscode/settings.json` is ignored."
+    "configuration": [
+      {
+        "title": "Display",
+        "order": 1,
+        "properties": {
+          "claudeLimitsMeter.showWeekly": {
+            "type": "boolean",
+            "default": false,
+            "order": 1,
+            "markdownDescription": "Also show the 7-day usage in the status bar, after the 5-hour session: `⌚ 42% · 📅 18%` instead of `42%`."
+          },
+          "claudeLimitsMeter.showResetTime": {
+            "type": "boolean",
+            "default": false,
+            "order": 2,
+            "markdownDescription": "Show when each window resets, after its usage: `42% (2h 13m)`. Choose the time left or the reset time with `#claudeLimitsMeter.resetTimeFormat#`."
+          },
+          "claudeLimitsMeter.resetTimeFormat": {
+            "type": "string",
+            "default": "timeLeft",
+            "enum": [
+              "timeLeft",
+              "clockTime"
+            ],
+            "enumItemLabels": [
+              "Time left",
+              "Reset time"
+            ],
+            "markdownEnumDescriptions": [
+              "How long until the window resets, for example \"42% (2h 13m)\" and \"18% (4d 2h)\".",
+              "The local time the window resets at, with the weekday when it is not today, for example \"42% (15:40)\" and \"18% (Mon 03:00)\"."
+            ],
+            "order": 3,
+            "markdownDescription": "How `#claudeLimitsMeter.showResetTime#` shows a reset in the status bar. The hover and the click menu show both."
+          },
+          "claudeLimitsMeter.pollIntervalSeconds": {
+            "type": "number",
+            "default": 60,
+            "minimum": 60,
+            "maximum": 86400,
+            "order": 4,
+            "description": "Seconds between usage checks. Checks pause while the window is not focused."
+          }
+        }
+      },
+      {
+        "title": "Token renewal",
+        "order": 2,
+        "properties": {
+          "claudeLimitsMeter.refreshExpiredToken": {
+            "type": "boolean",
+            "default": false,
+            "order": 1,
+            "markdownDescription": "Renew an expired Claude login from here instead of waiting for Claude Code to do it. If the renewed login cannot be saved, Claude Code may ask you to sign in again. No effect on a login kept in the macOS Keychain. [Details](https://github.com/albertobaraza/claude-limits-meter#when-the-token-expires)\n\nUser settings only."
+          },
+          "claudeLimitsMeter.clientId": {
+            "type": "string",
+            "default": "",
+            "order": 2,
+            "markdownDescription": "OAuth client id for `#claudeLimitsMeter.refreshExpiredToken#`. Leave empty to detect it from the Claude Code extension.\n\nUser settings only."
+          }
+        }
+      },
+      {
+        "title": "Command line",
+        "order": 3,
+        "properties": {
+          "claudeLimitsMeter.commandLine": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Let scripts and coding agents on this computer check your usage with the `claude-limits` command. Any program running as you can then read the last reading and ask for a new one, at most once a minute. The command never reads your Claude login. Turning this off deletes its folder. [How to use it](https://github.com/albertobaraza/claude-limits-meter#from-scripts-and-coding-agents)\n\nUser settings only."
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
     "compile": "tsc -p .",

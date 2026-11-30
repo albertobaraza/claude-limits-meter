@@ -9,11 +9,12 @@
 // fingerprint of the access token (`loginId`), so a reading is never shown for another account, and it holds no token.
 // Sharing is an optimisation: whatever goes wrong here (no folder, no permission, a corrupt file) reads as "nothing known".
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Snapshot } from "./state";
+import { isNumber, isObject, replaceFile } from "./util";
 
 /** What the last request for a login left behind. */
 export interface SharedRecord {
@@ -42,9 +43,6 @@ const VERSION = 1;
 export function loginId(token: string): string {
   return createHash("sha256").update(token).digest("hex").slice(0, 32);
 }
-
-const isNumber = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 
 function parseSnapshot(x: unknown): Snapshot | undefined {
   if (!isObject(x) || !isNumber(x.fiveHour) || !isNumber(x.sevenDay) || !isNumber(x.checkedAt)) return undefined;
@@ -80,16 +78,9 @@ export class FileSharedStore implements SharedStore {
   }
 
   async write(login: string, record: SharedRecord): Promise<void> {
-    // Created exclusively under a name nobody can guess, like the credentials file's temporary (see writeCreds).
-    const tmp = `${this.file}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
-    try {
-      await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      const body = JSON.stringify({ v: VERSION, login, snapshot: record.snapshot, rateLimit: record.rateLimit });
-      await fs.writeFile(tmp, body, { flag: "wx", mode: 0o600 });
-      await fs.rename(tmp, this.file);
-    } catch {
-      await fs.rm(tmp, { force: true }).catch(() => {});
-    }
+    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 }).catch(() => {});
+    const body = JSON.stringify({ v: VERSION, login, snapshot: record.snapshot, rateLimit: record.rateLimit });
+    await replaceFile(this.file, body, 0o600);
   }
 
   async clear(): Promise<void> {
@@ -101,12 +92,13 @@ export class FileSharedStore implements SharedStore {
 const WATCH_DEBOUNCE_MS = 150;
 
 /**
- * Calls `onChange` when the shared file may have changed: a write by any window, this one included. It watches the folder, not
+ * Calls `onChange` when `file` may have changed (the shared file, or the command line's request): a write by any window,
+ * this one included. It watches the folder, not
  * the file, because a write replaces the file whole and a watch on the old one would be left on a file nobody reads. Returns the
  * function that stops it. Best effort like the rest: a folder that cannot be created or watched means no calls, and the window
  * is no worse off than before (it sees what the others found out at its next check).
  */
-export function watchSharedFile(file: string, onChange: () => void, debounceMs = WATCH_DEBOUNCE_MS): () => void {
+export function watchFile(file: string, onChange: () => void, debounceMs = WATCH_DEBOUNCE_MS): () => void {
   const name = path.basename(file);
   let watcher: FSWatcher | undefined;
   let timer: NodeJS.Timeout | undefined;

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { FileSharedStore, loginId, watchSharedFile } = require("../../out/shared.js");
+const { FileSharedStore, loginId, watchFile } = require("../../out/shared.js");
 
 const SNAPSHOT = {
   fiveHour: 36.4,
@@ -135,7 +135,7 @@ test("loginId tells logins apart, is stable, and is not the token", () => {
 /** Watches `file` and counts the calls. */
 const calls = (file, { debounceMs = 20 } = {}) => {
   let count = 0;
-  const stop = watchSharedFile(file, () => count++, debounceMs);
+  const stop = watchFile(file, () => count++, debounceMs);
   return { stop, count: () => count };
 };
 /** Waits for `ok()`, and fails with `what` if it is still false after `limit` ms. */

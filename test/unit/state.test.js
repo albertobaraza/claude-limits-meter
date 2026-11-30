@@ -6,8 +6,8 @@ const {
   INITIAL_STATE,
   retryAt,
   nextPollDelay,
-  refreshAllowedAt,
-  requestAllowedAt,
+  checkAllowedAt,
+  CHECK_GAP_MS,
   MIN_REFRESH_GAP_MS,
   DEFAULT_BACKOFF_MS,
   MAX_BACKOFF_MS,
@@ -141,21 +141,16 @@ test("the timer waits the interval normally and the rate limit's time when that 
   assert.equal(nextPollDelay(state, 60_000, NOW + 5 * 60_000 + 1), 60_000, "once it has passed, back to the interval");
 });
 
-test("a manual refresh reaches the API only after the minimum gap and after any rate limit", () => {
-  assert.equal(refreshAllowedAt(PREV, NOW), NOW + MIN_REFRESH_GAP_MS);
-  assert.ok(refreshAllowedAt(PREV, 0) < Date.now(), "nothing has been checked yet: no wait");
-  const state = { status: "rateLimited", retryAt: NOW + 5 * 60_000 };
-  assert.equal(refreshAllowedAt(state, NOW), NOW + 5 * 60_000, "the rate limit outlasts the gap");
-  assert.equal(refreshAllowedAt({ ...state, retryAt: NOW + 1_000 }, NOW), NOW + MIN_REFRESH_GAP_MS, "the gap outlasts a short limit");
-});
-
-test("a request from the command line reaches the API a minute after the last check, and after any rate limit", () => {
-  assert.equal(requestAllowedAt(PREV, NOW), NOW + 60_000, "a program is held to the timer's pace, not to a click's");
-  assert.ok(requestAllowedAt(PREV, NOW) > refreshAllowedAt(PREV, NOW));
-  assert.ok(requestAllowedAt(PREV, 0) < Date.now(), "nothing has been checked yet: no wait");
-  const state = { status: "rateLimited", retryAt: NOW + 5 * 60_000 };
-  assert.equal(requestAllowedAt(state, NOW), NOW + 5 * 60_000, "the rate limit outlasts the minute");
-  assert.equal(requestAllowedAt({ ...state, retryAt: NOW + 1_000 }, NOW), NOW + 60_000, "the minute outlasts a short limit");
+test("each kind of asking reaches the API only after its gap from the last check, and after any rate limit", () => {
+  const { refresh, request } = CHECK_GAP_MS;
+  assert.equal(refresh, MIN_REFRESH_GAP_MS, "a click");
+  assert.equal(request, 60_000, "a program is held to the timer's pace, not to a click's");
+  assert.equal(checkAllowedAt(PREV, NOW, refresh), NOW + MIN_REFRESH_GAP_MS);
+  assert.equal(checkAllowedAt(PREV, NOW, request), NOW + 60_000);
+  assert.ok(checkAllowedAt(PREV, 0, request) < Date.now(), "nothing has been checked yet: no wait");
+  const state = { status: "rateLimited", retryAt: NOW + 5 * 60_000, rateLimitStreak: 1 };
+  assert.equal(checkAllowedAt(state, NOW, request), NOW + 5 * 60_000, "the rate limit outlasts the gap");
+  assert.equal(checkAllowedAt({ ...state, retryAt: NOW + 1_000 }, NOW, refresh), NOW + MIN_REFRESH_GAP_MS, "the gap outlasts a short limit");
 });
 
 test("a failed token renewal is an error too", async () => {
@@ -397,6 +392,18 @@ test("a record for another login is not used: another account's reading and 429 
   assert.equal(next.snapshot.fiveHour, 36.4, "the reading is the new one, not the other account's");
 });
 
+test("after a switch of token, the previous one's reading is dropped, not shown or shared as this one's", async () => {
+  const store = memoryStore();
+  const before = { status: "rateLimited", login: loginId("someone-else"), snapshot: READING, retryAt: NOW - 1, rateLimitStreak: 1 };
+  const next = await asked(counting({ usageError: new HttpError(429, "Usage fetch failed") }), before, store);
+  assert.equal(next.snapshot, undefined, "the other account's reading is not this one's");
+  assert.equal(next.rateLimitStreak, 2, "the wait still grows");
+  assert.deepEqual(store.records[LOGIN], { snapshot: undefined, rateLimit: { retryAt: NOW + 2 * DEFAULT_BACKOFF_MS, streak: 2 } });
+
+  const same = await asked(counting({ usageError: new Error("offline") }), { ...OLD, login: LOGIN }, memoryStore());
+  assert.deepEqual(same.snapshot, OLD.snapshot, "the same login keeps its reading across a failure");
+});
+
 test("what a request finds is told to the other windows: a reading, or a 429 with its wait and the reading kept", async () => {
   const store = memoryStore();
   const ok = await asked(counting(), INITIAL_STATE, store);
@@ -555,7 +562,7 @@ test("a wait that is over, or that no 429 could have asked for, is handled as wh
 test("a window with no login to look up, or no login at all, follows nobody", () => {
   const record = { snapshot: READING, rateLimit: { retryAt: NOW + 90_000, streak: 1 } };
   assert.equal(adoptShared({ status: "ok", snapshot: HERE.snapshot }, record, NOW), undefined, "a state from before sharing");
-  for (const status of ["loading", "noCreds", "expired"]) {
-    assert.equal(adoptShared({ status, login: LOGIN }, record, NOW), undefined, status);
+  for (const state of [{ status: "loading" }, { status: "noCreds" }, { status: "expired", snapshot: HERE.snapshot }]) {
+    assert.equal(adoptShared(state, record, NOW), undefined, state.status);
   }
 });

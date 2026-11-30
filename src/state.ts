@@ -13,33 +13,30 @@ export interface Snapshot {
   checkedAt: number;
 }
 
-export type Status =
-  | "loading"
+/**
+ * What the status bar is showing. Each status carries what it needs and nothing else, so a reader never guards against a
+ * combination that cannot happen.
+ *
+ * `snapshot` is the last good reading, kept across failures so the tooltip can still show it. `login` is the fingerprint
+ * (`loginId`) of the login the state was read for: set only by a check that ran with `sharing` and got as far as a usable
+ * token, so that `adoptShared` can find this login's record without reading the credentials again.
+ */
+export type State =
+  | { status: "loading"; snapshot?: undefined; login?: undefined }
+  /** No Claude Code login on this machine: whatever was read was for a login that is gone. */
+  | { status: "noCreds"; snapshot?: undefined; login?: undefined }
   /** A fresh reading. */
-  | "ok"
-  /** No Claude Code login on this machine. */
-  | "noCreds"
+  | { status: "ok"; snapshot: Snapshot; login?: string }
   /** A login whose token expired and has not been renewed. */
-  | "expired"
-  /** Claude answered 429: no new request until `retryAt`. */
-  | "rateLimited"
-  | "error";
+  | { status: "expired"; snapshot?: Snapshot; login?: undefined }
+  /** Claude answered 429: no request before `retryAt` (epoch ms); `rateLimitStreak` 429s in a row double the wait. */
+  | { status: "rateLimited"; snapshot?: Snapshot; retryAt: number; rateLimitStreak: number; login?: string }
+  | { status: "error"; error: string; snapshot?: Snapshot; login?: string };
 
-export interface State {
-  status: Status;
-  /** The last successful reading, kept across failures so the tooltip can still show it. */
-  snapshot?: Snapshot;
-  error?: string;
-  /** rateLimited only: the earliest time (epoch ms) the next request may be sent. */
-  retryAt?: number;
-  /** rateLimited only: how many 429s in a row, which doubles the wait when the server gives no hint. */
-  rateLimitStreak?: number;
-  /**
-   * The fingerprint (`loginId`) of the login this state was read for. Set only by a check that ran with `sharing` and got as
-   * far as reading the token, so that `adoptShared` can find this login's record without reading the credentials again.
-   */
-  login?: string;
-}
+export type Status = State["status"];
+
+/** The states a check can tag with the login it is for (see `State`). */
+type TaggableState = Extract<State, { status: "ok" | "rateLimited" | "error" }>;
 
 export const INITIAL_STATE: State = { status: "loading" };
 
@@ -93,7 +90,7 @@ export function userSetting<T>(
 
 /** The time (epoch ms) before which no request may be sent, or 0 when we are not rate limited. */
 export function retryAt(state: State): number {
-  return state.status === "rateLimited" ? (state.retryAt ?? 0) : 0;
+  return state.status === "rateLimited" ? state.retryAt : 0;
 }
 
 /** How long the timer waits before the next automatic check: the interval, or longer while rate limited. */
@@ -101,17 +98,21 @@ export function nextPollDelay(state: State, intervalMs: number, now = Date.now()
   return Math.min(MAX_TIMER_MS, Math.max(intervalMs, retryAt(state) - now));
 }
 
-/** The earliest time (epoch ms) a manual refresh may reach the API, given when the last check started. */
-export function refreshAllowedAt(state: State, lastCheckAt: number): number {
-  return Math.max(lastCheckAt + MIN_REFRESH_GAP_MS, retryAt(state));
-}
-
 /**
- * The earliest time (epoch ms) a request from the command line (see export.ts) may reach the API. A program can ask far
- * more often than a person clicks, so it is held to the timer's own pace: a minute after the last check, and not during a wait.
+ * How far apart from the last check each kind of asking keeps its own checks, from that check's start. The same gap is how old
+ * a reading another window took may be and still be shown instead of asking: whoever asks gets a reading no older than it.
+ * The timer, and a window coming back into focus, keep the interval (the setting) and are not listed.
  */
-export function requestAllowedAt(state: State, lastCheckAt: number): number {
-  return Math.max(lastCheckAt + MIN_POLL_SECONDS * 1000, retryAt(state));
+export const CHECK_GAP_MS = {
+  /** The user clicked Refresh Now: clicking over and over must not hammer the API. */
+  refresh: MIN_REFRESH_GAP_MS,
+  /** A program through the command line (see export.ts) can ask far more often than a person clicks: the timer's pace. */
+  request: MIN_POLL_SECONDS * 1000,
+} as const;
+
+/** The earliest time (epoch ms) a check `gapMs` after the last one (started at `lastCheckAt`) may reach the API: never in a wait. */
+export function checkAllowedAt(state: State, lastCheckAt: number, gapMs: number): number {
+  return Math.max(lastCheckAt + gapMs, retryAt(state));
 }
 
 /** An errno or TLS code such as ECONNREFUSED, ENOTFOUND, UND_ERR_CONNECT_TIMEOUT or CERT_HAS_EXPIRED. */
@@ -149,6 +150,19 @@ export interface Sharing {
 /** A wait read from the shared file is cut to this: a corrupt file must not park the bar for days. */
 const MAX_SHARED_WAIT_MS = 60 * 60_000;
 
+/**
+ * What a record from the shared file can be trusted for at `at`: the end of a 429 wait that is not over yet (capped, see
+ * `MAX_SHARED_WAIT_MS`), and when its reading was taken, unless that is in the future (a clock that went back).
+ */
+function trusted(other: SharedRecord, at: number): { waitUntil?: number; takenAt?: number } {
+  const limit = other.rateLimit;
+  const taken = other.snapshot?.checkedAt;
+  return {
+    waitUntil: limit && limit.retryAt > at ? Math.min(limit.retryAt, at + MAX_SHARED_WAIT_MS) : undefined,
+    takenAt: taken !== undefined && taken <= at ? taken : undefined,
+  };
+}
+
 /** The newer of two readings. */
 const newest = (a?: Snapshot, b?: Snapshot): Snapshot | undefined => (a && b && b.checkedAt > a.checkedAt ? b : (a ?? b));
 
@@ -162,22 +176,16 @@ function fromOtherWindow(
   at: number,
   reuseWithinMs: number,
   log: (message: string) => void,
-): State | undefined {
-  const limit = other.rateLimit;
-  if (limit) {
-    if (limit.retryAt <= at) return undefined; // the wait is over: ask again, and a further 429 goes on counting
-    log(`Not asking: another window was rate limited, ${Math.ceil((limit.retryAt - at) / 1000)}s of its wait left`);
-    return {
-      status: "rateLimited",
-      snapshot,
-      retryAt: Math.min(limit.retryAt, at + MAX_SHARED_WAIT_MS),
-      rateLimitStreak: limit.streak,
-    };
+): TaggableState | undefined {
+  const { waitUntil, takenAt } = trusted(other, at);
+  if (other.rateLimit) {
+    if (waitUntil === undefined) return undefined; // the wait is over: ask again, and a further 429 goes on counting
+    log(`Not asking: another window was rate limited, ${Math.ceil((other.rateLimit.retryAt - at) / 1000)}s of its wait left`);
+    return { status: "rateLimited", snapshot, retryAt: waitUntil, rateLimitStreak: other.rateLimit.streak };
   }
-  const taken = other.snapshot?.checkedAt;
-  if (taken === undefined || taken > at || at - taken >= reuseWithinMs) return undefined; // too old, or from a clock gone back
-  log(`Not asking: another window took this reading ${Math.round((at - taken) / 1000)}s ago`);
-  return { status: "ok", snapshot };
+  if (!other.snapshot || takenAt === undefined || at - takenAt >= reuseWithinMs) return undefined; // none, or too old to reuse
+  log(`Not asking: another window took this reading ${Math.round((at - takenAt) / 1000)}s ago`);
+  return { status: "ok", snapshot: snapshot ?? other.snapshot };
 }
 
 /**
@@ -193,22 +201,20 @@ export function adoptShared(
   log: (message: string) => void = () => {},
 ): State | undefined {
   const { login } = state;
-  if (!login || state.status === "loading" || state.status === "noCreds" || state.status === "expired") return undefined;
+  if (!login) return undefined; // loading, no login, expired, or read without sharing
 
-  const limit = other.rateLimit;
-  if (limit) {
-    if (limit.retryAt <= at) return undefined; // over: this window's own timer asks again
+  const { waitUntil, takenAt } = trusted(other, at);
+  if (other.rateLimit) {
+    if (waitUntil === undefined) return undefined; // over: this window's own timer asks again
     const snapshot = newest(state.snapshot, other.snapshot);
-    const until = Math.min(limit.retryAt, at + MAX_SHARED_WAIT_MS);
-    if (state.status === "rateLimited" && state.retryAt === until && state.snapshot === snapshot) return undefined; // our own, or known
-    log(`Another window was rate limited, ${Math.ceil((until - at) / 1000)}s of its wait left`);
-    return { status: "rateLimited", login, snapshot, retryAt: until, rateLimitStreak: limit.streak };
+    if (state.status === "rateLimited" && state.retryAt === waitUntil && state.snapshot === snapshot) return undefined; // our own, or known
+    log(`Another window was rate limited, ${Math.ceil((waitUntil - at) / 1000)}s of its wait left`);
+    return { status: "rateLimited", login, snapshot, retryAt: waitUntil, rateLimitStreak: other.rateLimit.streak };
   }
 
-  const taken = other.snapshot?.checkedAt;
-  if (!other.snapshot || taken === undefined || taken > at) return undefined; // none, or from a clock gone back
-  if (state.snapshot && taken <= state.snapshot.checkedAt) return undefined; // not newer than what is on screen
-  log(`Another window took a newer reading ${Math.round((at - taken) / 1000)}s ago`);
+  if (!other.snapshot || takenAt === undefined) return undefined; // none, or from a clock gone back
+  if (state.snapshot && takenAt <= state.snapshot.checkedAt) return undefined; // not newer than what is on screen
+  log(`Another window took a newer reading ${Math.round((at - takenAt) / 1000)}s ago`);
   return { status: "ok", login, snapshot: other.snapshot };
 }
 
@@ -225,10 +231,10 @@ export async function check(
   sharing?: Sharing,
 ): Promise<State> {
   let snapshot = prev.snapshot;
-  let streak = prev.status === "rateLimited" ? (prev.rateLimitStreak ?? 0) : 0;
+  let streak = prev.status === "rateLimited" ? prev.rateLimitStreak : 0;
   let login: string | undefined;
   /** The state, tagged with the login it is for when the windows share (see `State.login`). */
-  const tagged = (state: State): State => (sharing && login ? { ...state, login } : state);
+  const tagged = (state: TaggableState): State => (sharing && login ? { ...state, login } : state);
   try {
     const result = await client.getToken();
     // The reading belonged to a login that is gone (a logout, or an account that is about to be replaced): not shown any more.
@@ -236,8 +242,12 @@ export async function check(
     if (result.kind === "expired") return { status: "expired", snapshot };
 
     login = loginId(result.token);
-    const other = sharing ? await sharing.store.read(login) : undefined;
-    if (sharing && other) {
+    // Another token since the last check: another account, or Claude Code renewed this one, and the fingerprint cannot tell
+    // which. The reading may be another account's, so it is not shown or shared as this one's (after a renewal, the next
+    // reading puts it back). The 429 streak is kept: a longer wait costs nothing, a shorter one risks more 429s.
+    if (prev.login && prev.login !== login) snapshot = undefined;
+    const other = sharing && (await sharing.store.read(login));
+    if (other) {
       snapshot = newest(snapshot, other.snapshot);
       streak = other.rateLimit?.streak ?? 0; // the last request anyone made is the one that counts
       const reused = fromOtherWindow(other, snapshot, now(), sharing.reuseWithinMs, log);

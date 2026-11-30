@@ -58,10 +58,10 @@ If you would rather renew from here, turn on **`claudeLimitsMeter.refreshExpired
 
 | Setting | Default | |
 | --- | --- | --- |
-| `claudeLimitsMeter.pollIntervalSeconds` | `60` | Seconds between checks (60 to 86400; a value outside that is clamped, and anything that is not a number means 60). Checks are skipped while the window is unfocused. |
 | `claudeLimitsMeter.showWeekly` | `false` | Show the 7-day weekly usage next to the 5-hour session in the status bar, a watch icon marking the session and a calendar the week (`⌚ 42% · 📅 18%`). Off shows the 5-hour session alone. |
 | `claudeLimitsMeter.showResetTime` | `false` | Show the time until each window in the status bar resets, after its usage (`42% (2h 13m)`, or with `showWeekly` on `⌚ 42% (2h 13m) · 📅 18% (4d 2h)`). It counts down once a minute. Off shows the usage alone. |
 | `claudeLimitsMeter.resetTimeFormat` | `timeLeft` | How `showResetTime` shows a reset: `timeLeft` (*Time left*) for how long until it, `42% (2h 13m)`, or `clockTime` (*Reset time*) for the local time it resets at, with the weekday when it is not today, `42% (15:40)` and `18% (Mon 03:00)`. One or the other in the status bar; the hover and the click menu show both. |
+| `claudeLimitsMeter.pollIntervalSeconds` | `60` | Seconds between checks (60 to 86400; a value outside that is clamped, and anything that is not a number means 60). Checks are skipped while the window is unfocused. |
 | `claudeLimitsMeter.refreshExpiredToken` | `false` | See above. Read from your User settings only: a workspace's `.vscode/settings.json` cannot switch it on. |
 | `claudeLimitsMeter.clientId` | `""` | OAuth client id for the option above; empty means auto-detect. User settings only, like the option above. |
 | `claudeLimitsMeter.commandLine` | `false` | Lets scripts and coding agents read your usage; see [From scripts and coding agents](#from-scripts-and-coding-agents). User settings only, like the two above. |

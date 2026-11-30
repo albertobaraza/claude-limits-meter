@@ -165,7 +165,7 @@ const checks = {
     await answer(401);
     const item = await checked();
     assert.equal(item.text, "$(sparkle) ! DEV");
-    assertIn(item.tooltip, "has expired", "the tooltip");
+    assertIn(item.tooltip, "Token expired", "the tooltip");
     assertIn(item.tooltip, "| $(watch) Session | · | **42%** |", "the tooltip");
   },
 
@@ -452,7 +452,7 @@ const checks = {
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(files.usageFile, "utf8"))).sort(), ["checkedAt", "fiveHour", "sevenDay", "v"]);
 
     const cli = path.resolve(__dirname, "..", "..", "out", "cli.js");
-    assertIn(fs.readFileSync(files.launcherFile, "utf8"), `require(${JSON.stringify(cli)}).main();`, "the launcher");
+    assertIn(fs.readFileSync(files.launcherFile, "utf8"), `const cli = ${JSON.stringify(cli)};`, "the launcher");
     assert.ok(fs.existsSync(cli), "and the command it runs is in the build");
   },
 
@@ -475,15 +475,16 @@ const checks = {
     await itemShows("$(sparkle) 55% DEV");
   },
 
-  async "a second request within the minute is taken and not answered: a program cannot make the extension ask more often"() {
+  async "a second request within the minute is not answered, and left for a window that may: a program cannot make the extension ask more often"() {
     const files = commandLine();
     await answer(200, { body: reading(99, 99) });
     await forgetRequests();
     assert.equal(await files.request(), true);
-    await eventually("the request to be taken", () => !fs.existsSync(files.requestFile));
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 1000));
     assert.deepEqual(await requests(), [], "nothing was sent");
+    assert.equal(fs.existsSync(files.requestFile), true, "the request is still there for another window to take");
     assert.equal((await files.read()).fiveHour.percent, 55, "and the usage file keeps the reading it had");
+    await files.cancelRequest();
   },
 
   async "with no login the usage file goes, and comes back with the next reading"() {

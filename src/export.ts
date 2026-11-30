@@ -7,11 +7,11 @@
 // platform and on which VS Code it is, and carries the login's fingerprint. This one is in a place another program can
 // find, and holds the reading alone.
 
-import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Snapshot, Status } from "./state";
+import { isNumber, isObject, replaceFile } from "./util";
 
 const FOLDER = "claude-limits-meter";
 const USAGE_FILE = "usage.json";
@@ -74,10 +74,8 @@ export function toUsage(snapshot: Snapshot): Usage {
   };
 }
 
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-
 function parseWindow(x: unknown): UsageWindow | undefined {
-  if (!isObject(x) || typeof x.percent !== "number" || !Number.isFinite(x.percent)) return undefined;
+  if (!isObject(x) || !isNumber(x.percent)) return undefined;
   return { percent: x.percent, resetsAt: typeof x.resetsAt === "string" ? x.resetsAt : null };
 }
 
@@ -96,10 +94,14 @@ export function launcherSource(cliPath: string): string {
     "#!/usr/bin/env node",
     "// Written by the Claude Limits Meter extension each time it starts, so that this path stays the same from one",
     "// version to the next. It runs the command of the installed version. Deleting it is harmless.",
+    `const cli = ${JSON.stringify(cliPath)};`,
     "try {",
-    `  require(${JSON.stringify(cliPath)}).main();`,
-    "} catch {",
-    '  console.error("claude-limits: the extension was updated or removed. Open VS Code once and run this again.");',
+    "  require(cli).main();",
+    "} catch (e) {",
+    "  const gone = e && e.code === \"MODULE_NOT_FOUND\" && String(e.message).includes(cli);",
+    "  console.error(gone",
+    '    ? "claude-limits: the extension was updated or removed. Open VS Code once and run this again."',
+    '    : `claude-limits: the command could not start: ${e && e.message}`);',
     "  process.exitCode = 2;",
     "}",
     "",
@@ -117,8 +119,6 @@ export class UsageExport {
   /** Held by the window taking a request, for as long as it takes to remove it (see `claimRequest`). */
   readonly claimFile: string;
   readonly launcherFile: string;
-  /** `checkedAt` of the reading this window last wrote, so that the same one is not written at every check. */
-  private written: number | undefined;
 
   constructor(readonly dir: string) {
     this.usageFile = path.join(dir, USAGE_FILE);
@@ -141,37 +141,33 @@ export class UsageExport {
     await fs.chmod(this.dir, 0o700);
   }
 
-  /** Replaces a file whole (write-then-rename), so a reader never sees half of one. */
+  /** Replaces a file in the folder whole (see `replaceFile`), once the folder is known to be the user's own. */
   private async replace(file: string, body: string, mode: number): Promise<boolean> {
-    // Created exclusively under a name nobody can guess, like the shared file's temporary.
-    const tmp = `${file}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
     try {
       await this.ownFolder();
-      await fs.writeFile(tmp, body, { flag: "wx", mode });
-      await fs.rename(tmp, file);
-      return true;
     } catch {
-      await fs.rm(tmp, { force: true }).catch(() => {});
       return false;
     }
+    return replaceFile(file, body, mode);
   }
 
   // ── the extension's side ──
 
   /**
-   * Makes the usage file say what the status bar knows after a check: a reading newer than the one written is written,
-   * and with no login at all the file is removed, because the reading it holds was for a login that is gone.
+   * Makes the usage file say what the status bar knows after a check: a reading newer than the one in the file is written
+   * (another window may have written a newer one meanwhile), and with no login at all the file is removed, because the
+   * reading it holds was for a login that is gone.
    */
   async publish(state: { status: Status; snapshot?: Snapshot }): Promise<void> {
     if (state.status === "noCreds") {
-      this.written = undefined;
       await fs.rm(this.usageFile, { force: true }).catch(() => {});
       return;
     }
     const snapshot = state.snapshot;
-    if (!snapshot || snapshot.checkedAt === this.written) return;
-    const done = await this.replace(this.usageFile, `${JSON.stringify(toUsage(snapshot), null, 2)}\n`, 0o600);
-    if (done) this.written = snapshot.checkedAt;
+    if (!snapshot) return;
+    const current = await this.read();
+    if (current && Date.parse(current.checkedAt) >= snapshot.checkedAt) return;
+    await this.replace(this.usageFile, `${JSON.stringify(toUsage(snapshot), null, 2)}\n`, 0o600);
   }
 
   /** Writes the launcher that runs `cliPath`, the command inside the installed extension. */
@@ -211,7 +207,6 @@ export class UsageExport {
 
   /** The setting was switched off: removes the three files, and the folder if nothing else is in it. */
   async remove(): Promise<void> {
-    this.written = undefined;
     for (const file of [this.usageFile, this.requestFile, this.claimFile, this.launcherFile]) {
       await fs.rm(file, { force: true }).catch(() => {});
     }
