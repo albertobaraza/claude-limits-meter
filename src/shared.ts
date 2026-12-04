@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { parseHistory, type History } from "./history";
 import type { Snapshot } from "./state";
 import { isNumber, isObject, replaceFile } from "./util";
 
@@ -22,6 +23,8 @@ export interface SharedRecord {
   snapshot?: Snapshot;
   /** Present when the last request was a 429: no request before `retryAt` (epoch ms); `streak` 429s in a row. */
   rateLimit?: { retryAt: number; streak: number };
+  /** The readings of the current 5-hour and 7-day windows, for the charts (see history.ts). */
+  history?: History;
 }
 
 /** None of these may throw. */
@@ -71,7 +74,9 @@ export class FileSharedStore implements SharedStore {
       if (snapshot) record.snapshot = snapshot;
       const rateLimit = parseRateLimit(raw.rateLimit);
       if (rateLimit) record.rateLimit = rateLimit;
-      return record.snapshot || record.rateLimit ? record : undefined;
+      const history = parseHistory(raw.history);
+      if (history) record.history = history;
+      return record.snapshot || record.rateLimit || record.history ? record : undefined;
     } catch {
       return undefined;
     }
@@ -79,7 +84,7 @@ export class FileSharedStore implements SharedStore {
 
   async write(login: string, record: SharedRecord): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 }).catch(() => {});
-    const body = JSON.stringify({ v: VERSION, login, snapshot: record.snapshot, rateLimit: record.rateLimit });
+    const body = JSON.stringify({ v: VERSION, login, snapshot: record.snapshot, rateLimit: record.rateLimit, history: record.history });
     await replaceFile(this.file, body, 0o600);
   }
 

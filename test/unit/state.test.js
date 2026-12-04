@@ -300,7 +300,7 @@ const counting = (options) => {
 const OLD = { status: "ok", snapshot: { fiveHour: 10, sevenDay: 20, checkedAt: NOW - 600_000 } };
 const READING = { fiveHour: 50, fiveHourReset: "2026-01-01T05:00:00+00:00", sevenDay: 60, sevenDayReset: null, checkedAt: NOW - 5_000 };
 const REUSE = 60_000;
-const sharing = (store, reuseWithinMs = REUSE) => ({ store, reuseWithinMs });
+const sharing = (store, reuseWithinMs = REUSE) => ({ store, reuseWithinMs, intervalMs: 60_000 });
 const asked = (c, prev, store, { reuseWithinMs, logged = [] } = {}) =>
   check(c, prev, (m) => logged.push(m), () => NOW, sharing(store, reuseWithinMs));
 
@@ -398,7 +398,11 @@ test("after a switch of token, the previous one's reading is dropped, not shown 
   const next = await asked(counting({ usageError: new HttpError(429, "Usage fetch failed") }), before, store);
   assert.equal(next.snapshot, undefined, "the other account's reading is not this one's");
   assert.equal(next.rateLimitStreak, 2, "the wait still grows");
-  assert.deepEqual(store.records[LOGIN], { snapshot: undefined, rateLimit: { retryAt: NOW + 2 * DEFAULT_BACKOFF_MS, streak: 2 } });
+  assert.deepEqual(store.records[LOGIN], {
+    snapshot: undefined,
+    rateLimit: { retryAt: NOW + 2 * DEFAULT_BACKOFF_MS, streak: 2 },
+    history: undefined,
+  });
 
   const same = await asked(counting({ usageError: new Error("offline") }), { ...OLD, login: LOGIN }, memoryStore());
   assert.deepEqual(same.snapshot, OLD.snapshot, "the same login keeps its reading across a failure");
@@ -407,15 +411,49 @@ test("after a switch of token, the previous one's reading is dropped, not shown 
 test("what a request finds is told to the other windows: a reading, or a 429 with its wait and the reading kept", async () => {
   const store = memoryStore();
   const ok = await asked(counting(), INITIAL_STATE, store);
-  assert.deepEqual(store.records[LOGIN], { snapshot: ok.snapshot });
+  const { history } = store.records[LOGIN];
+  assert.deepEqual(store.records[LOGIN], { snapshot: ok.snapshot, history });
+  assert.deepEqual(history.fiveHour.runs, [{ from: NOW, to: NOW, pct: 36, gap: false }], "and the reading goes into the charts");
 
   const limited = await asked(counting({ usageError: new HttpError(429, "Usage fetch failed", 90_000) }), ok, store, { reuseWithinMs: 0 });
-  assert.deepEqual(store.records[LOGIN], { snapshot: ok.snapshot, rateLimit: { retryAt: NOW + 90_000, streak: 1 } });
+  assert.deepEqual(store.records[LOGIN], { snapshot: ok.snapshot, rateLimit: { retryAt: NOW + 90_000, streak: 1 }, history });
   assert.equal(limited.retryAt, NOW + 90_000);
 
   store.records[LOGIN].rateLimit.retryAt = NOW - 1; // the wait is over
   await asked(counting(), limited, store, { reuseWithinMs: 0 });
   assert.equal(store.records[LOGIN].rateLimit, undefined, "a reading after a 429 ends it for every window");
+});
+
+test("each reading a request takes is added to the charts' history in the shared file, and nothing else is", async () => {
+  const MIN = 60_000;
+  let at = NOW;
+  const store = memoryStore();
+  const take = async (prev, usage, options = {}) =>
+    check(counting({ usage, ...options }), prev, () => {}, () => at, sharing(store, 0));
+  const usage = (fiveHour) => ({ ...USAGE, five_hour: { ...USAGE.five_hour, utilization: fiveHour } });
+
+  let state = await take(INITIAL_STATE, usage(10));
+  at += MIN;
+  state = await take(state, usage(10.6));
+  at += MIN;
+  state = await take(state, usage(12));
+  at += 30 * MIN; // nobody checked for half an hour
+  state = await take(state, usage(20));
+  assert.deepEqual(store.records[LOGIN].history.fiveHour.runs, [
+    { from: NOW, to: NOW + MIN, pct: 10, gap: false },
+    { from: NOW + 2 * MIN, to: NOW + 2 * MIN, pct: 12, gap: false },
+    { from: NOW + 32 * MIN, to: NOW + 32 * MIN, pct: 20, gap: true },
+  ]);
+
+  const kept = store.records[LOGIN].history;
+  at += MIN;
+  await take(state, usage(21), { usageError: new Error("offline") });
+  assert.equal(store.records[LOGIN].history, kept, "a failed request records nothing");
+
+  // another login's file is not this login's history
+  const other = memoryStore({ [loginId("someone-else")]: { history: kept } });
+  await check(counting(), INITIAL_STATE, () => {}, () => at, sharing(other, 0));
+  assert.equal(other.records[LOGIN].history.fiveHour.runs.length, 1);
 });
 
 test("an error, an expired login or no login tell the other windows nothing, and a missing login is not even looked up", async () => {

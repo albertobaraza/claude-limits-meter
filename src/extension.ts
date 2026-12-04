@@ -163,7 +163,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     inFlightGapMs = gapMs;
     inFlight = (async () => {
       lastPollAt = Date.now();
-      state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs: gapMs });
+      state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs: gapMs, intervalMs: intervalMs() });
       if (disposed) return;
       render();
       if (commandLineOn) await exported.publish(state);
