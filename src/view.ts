@@ -64,7 +64,7 @@ export interface MenuEntry {
   /** A second, longer line under the label. */
   detail?: string;
   /** Picking the entry runs this; entries without one are informational. */
-  action?: "refresh" | "openUsage" | "openCredentials" | "openSettings";
+  action?: "refresh" | "showCharts" | "openUsage" | "openCredentials" | "openSettings";
   separator?: true;
 }
 
@@ -283,6 +283,7 @@ export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
   entries.push(
     { label: "", separator: true },
     { label: "$(refresh) Refresh Now", action: "refresh" },
+    { label: "$(graph-line) Show Usage Charts", action: "showCharts" },
     { label: "$(link-external) Open Usage in Browser", action: "openUsage" },
     { label: "$(key) Open Credentials File", action: "openCredentials" },
     { label: "$(gear) Settings", action: "openSettings" },
