@@ -42,7 +42,7 @@ from here without stripping them first**, or it installs into the developer's ow
 
 ## Architecture
 
-Nine modules in `src/`, eight of them with no `vscode` import so plain node tests them:
+Eleven modules in `src/`, ten of them with no `vscode` import so plain node tests them:
 
 - **`claude.ts`**: where the login is read from (macOS Keychain, then `~/.claude/.credentials.json`; the file only on
   Linux, Windows, WSL and remote hosts), the opt-in token renewal, the usage request, and finding Claude Code's OAuth
@@ -55,9 +55,14 @@ Nine modules in `src/`, eight of them with no `vscode` import so plain node test
   the other windows found (a wait they are in, a reading they just took) and tells it what this request found.
   `adoptShared()` is the same without a request: what a window shows after another one wrote the file.
 - **`shared.ts`**: what the windows of one machine tell each other: a `SharedStore` (a JSON file in the extension's
-  storage folder, replaced whole by write-then-rename) holding the last reading and the end of a 429 wait, keyed by
+  storage folder, replaced whole by write-then-rename) holding the last reading, the charts' history and the end of a 429 wait, keyed by
   `loginId` (a truncated SHA-256 of the access token), and `watchSharedFile()`, which tells a window the file changed so
   that even an unfocused one shows the newest reading. Best effort: a failure reads as "nothing known".
+- **`history.ts`**: what the usage charts draw: the readings of the current 5-hour and 7-day windows as runs (a new one
+  only when the percentage changes or after a silence longer than `maxGapMs`), dropped as soon as Claude reports a new
+  window, so it is bounded. `check()` adds the reading it takes to the shared record; nothing here ever asks for one.
+- **`chart.ts`**: that history as a page of SVG line charts (`chartPage`), each against the dashed steady pace from 0% to
+  100% across the window. No script; a Content-Security-Policy that allows only its one style block, by nonce.
 - **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings.
 - **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `resetClock`, `duration`, `span`, `timeLeft`), shared by
   `view.ts` and `cli.ts`.
@@ -71,7 +76,7 @@ Nine modules in `src/`, eight of them with no `vscode` import so plain node test
   (0 room, 1 a limit is reached, 2 cannot tell). `--fresh` leaves a request and waits for the usage file to change. `run()`
   takes the folder, the clock and the streams as arguments, which is how the tests drive it.
 - **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (60 s, skipped while the window is
-  unfocused), the commands, the settings and answering a program's request (the one check an unfocused window makes).
+  unfocused), the charts' webview tab (redrawn from the shared file, never a reason to check), the commands, the settings and answering a program's request (the one check an unfocused window makes).
   Keep logic out of it; it is covered by the integration test, not the unit tests.
 
 `extensionKind` is `workspace`: the extension must run where Claude Code's login is (WSL, Remote-SSH, a container), not on
@@ -87,6 +92,9 @@ the UI side.
 - **The login is re-read on every check**, so a token Claude Code renewed meanwhile is picked up with no action here.
 - **The shared file holds no token**, only readings, a wait and `loginId` (a one-way fingerprint). A record is used only
   for the login it was written for, and a bad file is read as empty. Keep it that way: it is not a place for credentials.
+- **The charts never cause a request.** They draw only the readings the existing checks took (the timer while a window is
+  focused, Refresh Now, a program's request), so a stretch nobody checked is a gap, drawn as one. Opening, showing or
+  redrawing the charts reads the shared file and nothing else, and there is no setting that checks while unfocused.
 - **The command line never touches a login.** `export.ts` and `cli.ts` do not import `claude.ts`, only `format.ts` and
   `util.ts` (a unit test reads their `require`s), the usage file has no `loginId`, and the only thing a program can make the extension do is one ordinary
   check, a minute after the last one at the earliest (`requestAllowedAt`) and never during a 429 wait. `commandLine` is
@@ -119,7 +127,7 @@ drives the real window with `playwright-core`, a dev dependency. `test/ui/Docker
 `test/live/` is not a test but the same pieces made to look at: `scripts/run.sh` starts `compose.yml` (code-server with the
 packaged `.vsix`, and `mock/`, the fake API over TLS under the real hostnames as compose network aliases, trusted through
 `NODE_EXTRA_CA_CERTS`, plus a control page). The extension there is the unmodified Production build, so it needs none of the
-test seam. It shares nothing with the host but two loopback ports: never mount `~/.claude` into it. A change to `claude.ts`, `state.ts`, `view.ts`, `export.ts` or `cli.ts` comes with
+test seam. It shares nothing with the host but two loopback ports: never mount `~/.claude` into it. A change to `claude.ts`, `state.ts`, `view.ts`, `history.ts`, `chart.ts`, `export.ts` or `cli.ts` comes with
 a test; the coverage gate in CI fails below the thresholds. There is no linter: `tsc` in strict mode is the static check.
 
 ## Conventions

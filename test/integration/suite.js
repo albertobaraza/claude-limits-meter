@@ -148,6 +148,21 @@ const checks = {
     assert.equal(sent.beta, "oauth-2025-04-20");
   },
 
+  async "Show Usage Charts draws the reading just taken, and asks the API for nothing"() {
+    await forgetRequests();
+    await vscode.commands.executeCommand("claudeLimitsMeter.showCharts");
+    await eventually("the charts' page", () => api.chartsPage()?.includes("Session (5h)"));
+    const page = api.chartsPage();
+    assertIn(page, "<svg", "the page");
+    assertIn(page, "42% at", "the page");
+    assertIn(page, "Weekly (7d)", "the page");
+    assert.doesNotMatch(page, /<script/i, "the page runs no script");
+    assertIn(page, "default-src 'none'", "the page's Content-Security-Policy");
+    assert.deepEqual(await requests(), [], "the charts never ask for a reading");
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    await eventually("the charts' tab to close", () => api.chartsPage() === undefined);
+  },
+
   async "a 429 keeps the last reading, and Refresh Now then does not ask the API again"() {
     await answer(429, { headers: { "retry-after": "120" } });
     const item = await checked();

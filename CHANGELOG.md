@@ -4,6 +4,13 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-04
+
+### Added
+
+- **Show Usage Charts**, in the click menu and the Command Palette, opens a tab with a line chart for the 5-hour session and one for the 7-day week. Each one shows how your usage grew since the window started, against a dashed line from 0% at the start to 100% at the reset: the steady pace that uses the whole limit exactly when it resets. Above each chart, a line says how many points over or under that pace you are and where your pace so far would take you, for example `At this pace, 100% at 17:40` or `about 77% at the reset`. Hover the line to see what was read when, or open *Readings* for the numbers as a table.
+- The charts use only the checks the extension already makes while a VS Code window is focused. Opening or watching them never asks Claude for anything. A stretch when nobody was checking is drawn hatched, as a gap. A window's line is cleared when the window resets, so nothing builds up over time. The readings are kept in the small file your VS Code windows already share, which still holds no token.
+
 ## [0.10.1] - 2026-11-30
 
 ### Changed

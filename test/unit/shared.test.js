@@ -28,6 +28,19 @@ test("a record written is read back as it was, for the login it was written for"
   assert.deepEqual(await store.read("login-a"), record);
 });
 
+test("the charts' history is written and read back with the record, and alone it is still a record", async () => {
+  const { store, file } = makeStore();
+  const history = { fiveHour: { resetsAt: 2_000_000, runs: [{ from: 1_000_000, to: 1_060_000, pct: 36, gap: false }] } };
+  await store.write("login-a", { snapshot: SNAPSHOT, history });
+  assert.deepEqual(await store.read("login-a"), { snapshot: SNAPSHOT, history });
+  await store.write("login-a", { history });
+  assert.deepEqual(await store.read("login-a"), { history });
+
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...raw, snapshot: SNAPSHOT, history: { fiveHour: { resetsAt: 1, runs: "junk" } } }));
+  assert.deepEqual(await store.read("login-a"), { snapshot: SNAPSHOT }, "a bad history is dropped, the reading kept");
+});
+
 test("a record of one login is nothing for another: a reading is never shown for the wrong account", async () => {
   const { store } = makeStore();
   await store.write("login-a", { snapshot: SNAPSHOT });

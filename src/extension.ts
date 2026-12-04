@@ -1,8 +1,10 @@
 // The VS Code side: a status-bar item, a timer, the commands and the settings. What is shown
 // is decided in state.ts / view.ts and the credentials and API in claude.ts, all testable without VS Code.
 
+import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { chartPage } from "./chart";
 import { CREDS_PATH, ClaudeClient, SafeError, clientIdLookup, defaultOptions, testOverrides } from "./claude";
 import { UsageExport, stateDir } from "./export";
 import { FileSharedStore, watchFile } from "./shared";
@@ -22,6 +24,7 @@ import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, statusView, type ResetT
 
 const CMD_MENU = `${SETTINGS}.showMenu`;
 const CMD_REFRESH = `${SETTINGS}.refresh`;
+const CMD_SHOW_CHARTS = `${SETTINGS}.showCharts`;
 const CMD_OPEN_USAGE = `${SETTINGS}.openUsage`;
 const CMD_OPEN_CREDS = `${SETTINGS}.openCredentials`;
 const CMD_OPEN_SETTINGS = `${SETTINGS}.openSettings`;
@@ -45,6 +48,8 @@ export interface TestApi {
    * check at the earliest, and a test cannot wait a minute.
    */
   ageLastCheck(ms: number): void;
+  /** The page the charts' tab shows, or `undefined` while it is closed. */
+  chartsPage(): string | undefined;
 }
 
 export function activate(context: vscode.ExtensionContext): TestApi | undefined {
@@ -133,6 +138,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   // ── rendering ──
   const hoverCommands = { refresh: CMD_REFRESH, openSettings: CMD_OPEN_SETTINGS };
   function render() {
+    void drawCharts();
     const plain = statusView(state, hoverCommands, Date.now(), {
       showWeekly: cfg().get<boolean>("showWeekly", false),
       showResetTime: cfg().get<boolean>("showResetTime", false),
@@ -150,6 +156,59 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     item.tooltip = tooltip;
   }
 
+  // ── the charts ──
+  /** The charts' tab while it is open. It draws what the checks recorded (history.ts) and never asks for a reading itself. */
+  let charts: vscode.WebviewPanel | undefined;
+  /** The page as last set, so a redraw that changes nothing does not reload it. */
+  let shownCharts = "";
+  /**
+   * Draws the charts' tab, if it is open, from the shared file: on every redraw of the item (each check, each reading another
+   * window took, and once a minute for the "now" line). A page is set only when what it shows changed, and each one gets a
+   * new nonce for its style block.
+   */
+  async function drawCharts() {
+    if (!charts || disposed) return;
+    const now = Date.now();
+    const message =
+      state.status === "noCreds"
+        ? "No Claude Code login found. Sign in to Claude Code and the charts start with the next check."
+        : state.status === "loading"
+          ? "Reading the usage…"
+          : state.status === "expired"
+            ? "The Claude Code login has expired: the charts come back with the next reading."
+            : !state.login
+              ? "No reading yet for this login: the charts start with the next check."
+              : undefined;
+    const record = state.login && !message ? await shared.read(state.login) : undefined;
+    if (!charts || disposed) return;
+    const key = JSON.stringify({ message, history: record?.history, snapshot: state.snapshot, minute: Math.floor(now / 60_000) });
+    if (key === shownCharts) return;
+    shownCharts = key;
+    charts.webview.html = chartPage({
+      nonce: randomBytes(16).toString("base64"),
+      history: record?.history,
+      snapshot: state.snapshot,
+      message,
+      now,
+    });
+  }
+
+  function showCharts() {
+    if (charts) {
+      charts.reveal();
+      return;
+    }
+    charts = vscode.window.createWebviewPanel("claudeLimitsMeter.charts", "Claude Usage", vscode.ViewColumn.Active, {
+      enableScripts: false,
+      localResourceRoots: [],
+    });
+    charts.onDidDispose(() => {
+      charts = undefined;
+      shownCharts = "";
+    });
+    void drawCharts();
+  }
+
   // ── polling ──
   /** The gap (see `CHECK_GAP_MS`) of the check in flight. */
   let inFlightGapMs = 0;
@@ -163,7 +222,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     inFlightGapMs = gapMs;
     inFlight = (async () => {
       lastPollAt = Date.now();
-      state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs: gapMs });
+      state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs: gapMs, intervalMs: intervalMs() });
       if (disposed) return;
       render();
       if (commandLineOn) await exported.publish(state);
@@ -286,7 +345,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   }
 
   async function showMenu() {
-    const actions = { refresh: refreshNow, openUsage, openCredentials, openSettings };
+    const actions = { refresh: refreshNow, showCharts, openUsage, openCredentials, openSettings };
     type Item = vscode.QuickPickItem & { run?: () => unknown };
     const items: Item[] = menuEntries(state).map((e) => ({
       label: e.label,
@@ -314,10 +373,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         clearInterval(clock);
         stopWatching();
         stopWatchingRequests?.();
+        charts?.dispose();
       },
     },
     vscode.commands.registerCommand(CMD_MENU, showMenu),
     vscode.commands.registerCommand(CMD_REFRESH, refreshNow),
+    vscode.commands.registerCommand(CMD_SHOW_CHARTS, showCharts),
     vscode.commands.registerCommand(CMD_OPEN_USAGE, openUsage),
     vscode.commands.registerCommand(CMD_OPEN_CREDS, openCredentials),
     vscode.commands.registerCommand(CMD_OPEN_SETTINGS, openSettings),
@@ -363,6 +424,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     ageLastCheck: (ms) => {
       lastPollAt -= ms;
     },
+    chartsPage: () => charts?.webview.html,
   };
 }
 

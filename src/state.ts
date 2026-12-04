@@ -2,6 +2,7 @@
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
 import { HttpError, SafeError, type ClaudeClient } from "./claude";
+import { addReading, maxGapMs } from "./history";
 import { loginId, type SharedRecord, type SharedStore } from "./shared";
 
 export interface Snapshot {
@@ -145,6 +146,11 @@ export interface Sharing {
   store: SharedStore;
   /** A reading another window took less than this long ago is shown as it is, instead of asking the API again. */
   reuseWithinMs: number;
+  /**
+   * The timer's interval. A reading this request takes goes into the charts' history (see history.ts), and one taken
+   * longer than `maxGapMs` of it after the one before is drawn after a gap.
+   */
+  intervalMs: number;
 }
 
 /** A wait read from the shared file is cut to this: a corrupt file must not park the bar for days. */
@@ -233,6 +239,8 @@ export async function check(
   let snapshot = prev.snapshot;
   let streak = prev.status === "rateLimited" ? prev.rateLimitStreak : 0;
   let login: string | undefined;
+  /** What the other windows left in the shared file for this login, read before asking. */
+  let other: SharedRecord | undefined;
   /** The state, tagged with the login it is for when the windows share (see `State.login`). */
   const tagged = (state: TaggableState): State => (sharing && login ? { ...state, login } : state);
   try {
@@ -246,8 +254,8 @@ export async function check(
     // which. The reading may be another account's, so it is not shown or shared as this one's (after a renewal, the next
     // reading puts it back). The 429 streak is kept: a longer wait costs nothing, a shorter one risks more 429s.
     if (prev.login && prev.login !== login) snapshot = undefined;
-    const other = sharing && (await sharing.store.read(login));
-    if (other) {
+    other = sharing && (await sharing.store.read(login));
+    if (sharing && other) {
       snapshot = newest(snapshot, other.snapshot);
       streak = other.rateLimit?.streak ?? 0; // the last request anyone made is the one that counts
       const reused = fromOtherWindow(other, snapshot, now(), sharing.reuseWithinMs, log);
@@ -262,7 +270,10 @@ export async function check(
       sevenDayReset: data.seven_day?.resets_at,
       checkedAt: now(),
     };
-    await sharing?.store.write(login, { snapshot: reading });
+    if (sharing) {
+      const history = addReading(other?.history, reading, maxGapMs(sharing.intervalMs));
+      await sharing.store.write(login, { snapshot: reading, history });
+    }
     return tagged({ status: "ok", snapshot: reading });
   } catch (e) {
     const message = describeError(e);
@@ -275,7 +286,7 @@ export async function check(
       streak += 1;
       const wait = e.retryAfterMs ?? Math.min(DEFAULT_BACKOFF_MS * 2 ** (streak - 1), MAX_BACKOFF_MS);
       const until = now() + wait;
-      if (login) await sharing?.store.write(login, { snapshot, rateLimit: { retryAt: until, streak } });
+      if (login) await sharing?.store.write(login, { snapshot, rateLimit: { retryAt: until, streak }, history: other?.history });
       return tagged({ status: "rateLimited", snapshot, retryAt: until, rateLimitStreak: streak });
     }
     return tagged({ status: "error", error: message, snapshot });
