@@ -42,6 +42,10 @@ window, so it never grows past one window's worth), the time a `429` says to wai
 SHA-256 of the access token, so a reading is never shown for another account). It holds **no token**, it is readable by you
 only (mode 600), and if it cannot be read or written the extension works as if there were no other windows.
 
+Claude Code renews its token every few hours, and the fingerprint changes with it. The charts carry on across that: a
+window's points are kept when the first reading under the new token is plainly of the same window (it resets at the same
+time, and no less of it is used). Anything else, such as another account, starts its charts from nothing.
+
 ## From the command line
 
 With `claudeLimitsMeter.commandLine` on, the extension also serves other programs on the machine: a script, or a coding
