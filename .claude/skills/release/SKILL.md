@@ -1,13 +1,13 @@
 ---
 name: release
-description: "Report where a release stands after a merge to main: the release workflow's run, the GitHub release and its .vsix, and the Marketplace listing, and say what to do about anything missing. USE FOR: did the release go out, is it published, release status, why wasn't it released, check the Marketplace, what version is live. DO NOT USE FOR: preparing a release (see the changelog skill), publishing (the user does that), or CI on a branch (see the ci skill)."
+description: "Report where a release stands after a merge to main: the release workflow's run, the GitHub release and its .vsix, and the Marketplace listing, and say what to do about anything missing. USE FOR: did the release go out, is it published, release status, why wasn't it released, check the Marketplace, what version is live. DO NOT USE FOR: preparing a release (see the changelog skill), merging (see the merge skill, which follows the release it starts), publishing (the user does that), or CI on a branch (see the ci skill)."
 allowed-tools: Bash(gh run *) Bash(gh release *) Bash(gh variable list) Bash(gh auth *) Bash(git tag *) Bash(git log *) Bash(npx vsce show *) Bash(node scripts/release-metadata.js *) Read
 ---
 
 # Release Skill
 
 A release happens by itself when a pull request that bumped the version is merged to `main` (`docs/RELEASING.md`). This
-skill only looks, and explains. It never publishes, tags or merges (`.claude/settings.json` denies those).
+skill only looks, and explains. It never publishes, tags or merges: merging is the `merge` skill's, and publishing is never Claude's (`.claude/settings.json` denies it).
 
 ## Workflow
 
