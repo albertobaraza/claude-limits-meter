@@ -25,12 +25,22 @@ export interface SharedRecord {
   rateLimit?: { retryAt: number; streak: number };
   /** The readings of the current 5-hour and 7-day windows, for the charts (see history.ts). */
   history?: History;
+  /**
+   * A history another token left in the file, kept aside while no reading has said whether it is this login's (see
+   * `carriedOver` in history.ts): the first request under a renewed token may be a 429. Never drawn.
+   */
+  carried?: History;
 }
 
 /** None of these may throw. */
 export interface SharedStore {
   /** The record for this login, or `undefined` when there is none, it is for another login, or it cannot be read. */
   read(login: string): Promise<SharedRecord | undefined>;
+  /**
+   * The history in the file whatever token it was written under, or `undefined` when there is none. Only for a login that
+   * has no record of its own, to carry on from (see `carriedOver`): it may be another account's.
+   */
+  left(): Promise<History | undefined>;
   /** Replaces the record. A failure is dropped. */
   write(login: string, record: SharedRecord): Promise<void>;
   /** Forgets everything. */
@@ -41,7 +51,7 @@ const VERSION = 1;
 
 /**
  * A fingerprint of an access token: the first half of its SHA-256. Enough to tell two logins apart (and a token Claude
- * Code renewed, which then starts from nothing: one extra request), and no way back to the token.
+ * Code renewed, which then starts from no reading: one extra request), and no way back to the token.
  */
 export function loginId(token: string): string {
   return createHash("sha256").update(token).digest("hex").slice(0, 32);
@@ -65,10 +75,11 @@ function parseRateLimit(x: unknown): SharedRecord["rateLimit"] {
 export class FileSharedStore implements SharedStore {
   constructor(private readonly file: string) {}
 
-  async read(login: string): Promise<SharedRecord | undefined> {
+  /** What the file holds and the login it was written for; `undefined` for no file, or one that is not ours to read. */
+  private async load(): Promise<{ login: unknown; record: SharedRecord } | undefined> {
     try {
       const raw: unknown = JSON.parse(await fs.readFile(this.file, "utf8"));
-      if (!isObject(raw) || raw.v !== VERSION || raw.login !== login) return undefined;
+      if (!isObject(raw) || raw.v !== VERSION) return undefined;
       const record: SharedRecord = {};
       const snapshot = parseSnapshot(raw.snapshot);
       if (snapshot) record.snapshot = snapshot;
@@ -76,15 +87,30 @@ export class FileSharedStore implements SharedStore {
       if (rateLimit) record.rateLimit = rateLimit;
       const history = parseHistory(raw.history);
       if (history) record.history = history;
-      return record.snapshot || record.rateLimit || record.history ? record : undefined;
+      const carried = parseHistory(raw.carried);
+      if (carried) record.carried = carried;
+      return { login: raw.login, record };
     } catch {
       return undefined;
     }
   }
 
+  async read(login: string): Promise<SharedRecord | undefined> {
+    const file = await this.load();
+    if (file?.login !== login) return undefined;
+    const { record } = file;
+    return record.snapshot || record.rateLimit || record.history || record.carried ? record : undefined;
+  }
+
+  async left(): Promise<History | undefined> {
+    const record = (await this.load())?.record;
+    return record?.history ?? record?.carried;
+  }
+
   async write(login: string, record: SharedRecord): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 }).catch(() => {});
-    const body = JSON.stringify({ v: VERSION, login, snapshot: record.snapshot, rateLimit: record.rateLimit, history: record.history });
+    const { snapshot, rateLimit, history, carried } = record;
+    const body = JSON.stringify({ v: VERSION, login, snapshot, rateLimit, history, carried });
     await replaceFile(this.file, body, 0o600);
   }
 

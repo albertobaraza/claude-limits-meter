@@ -1,7 +1,7 @@
 // The usage charts (src/chart.ts): SVG lines in a page that runs no script.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { chartPage, chartSvg, summary, projection, paceAt } = require("../../out/chart.js");
+const { chartMessage, chartPage, chartSvg, summary, projection, paceAt } = require("../../out/chart.js");
 const { addReading, maxGapMs } = require("../../out/history.js");
 
 const MIN = 60_000;
@@ -32,6 +32,8 @@ test("the summary says where the window stands against the steady pace and where
   assert.match(summary("fiveHour", series(run(START, START + 2.5 * HOUR, 60))), /^60% at \d\d:\d\d, 10 points over the steady pace\. At this pace, 100% at \d\d:\d\d\.$/);
   assert.match(summary("fiveHour", series(run(START, START + 2.5 * HOUR, 20))), /30 points under the steady pace\. At this pace, about 40% at the reset\.$/);
   assert.match(summary("fiveHour", series(run(START, START + 2.5 * HOUR, 50))), /, on the steady pace\./);
+  assert.match(summary("fiveHour", series(run(START, START + 2.5 * HOUR, 51))), /, 1 point over the steady pace\./);
+  assert.match(summary("fiveHour", series(run(START, START + 2.5 * HOUR, 49))), /, 1 point under the steady pace\./);
   assert.equal(summary("fiveHour", series()), "No readings in this window yet.");
   assert.match(summary("sevenDay", { resetsAt: WEEK_RESET, runs: [run(RESET, RESET, 30)] }), /^30% at (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d/);
 });
@@ -53,8 +55,35 @@ test("the chart draws the line, the dashed pace and a dotted line across a long 
   assert.equal(svg.match(/class="hit"/g).length, 3, "every run says what was read when hovered");
   assert.match(svg, /<title>20%, \d\d:\d\d–\d\d:\d\d<\/title>/);
   assert.match(svg, /<title>30% at \d\d:\d\d<\/title>/);
-  const hours = svg.match(/class="tick"/g).length;
-  assert.ok(hours === 5 || hours === 6, `an hour mark every hour of the window: ${hours}`);
+  const marks = svg.match(/class="tick"/g).length;
+  assert.ok(marks >= 5 && marks <= 7, `an hour mark every hour of the window, and its ends where they are far from one: ${marks}`);
+});
+
+test("an end of the session that is half an hour or more from an hour mark gets a mark of its own, with its time", () => {
+  // Local times, so the marks fall the same in every time zone.
+  const axis = (hour, minute) => {
+    const svg = chartSvg("fiveHour", { resetsAt: new Date(2026, 0, 1, hour, minute).getTime(), runs: [] }, 0);
+    return [...svg.matchAll(/<text class="axis" x="([\d.]+)" y="194" text-anchor="middle">([^<]*)<\/text>/g)].map((m) => `${m[2]}@${m[1]}`);
+  };
+  // 18:50 to 23:50: the last hour mark is 50 minutes before the end, the first 10 minutes after the start
+  assert.deepEqual(axis(23, 50), ["19:00@59.5", "20:00@176.3", "21:00@293.1", "22:00@409.9", "23:00@526.7", "23:50@624"]);
+  // 18:20 to 23:20: the other way round
+  assert.deepEqual(axis(23, 20).map((t) => t.split("@")[0]), ["18:20", "19:00", "20:00", "21:00", "22:00", "23:00"]);
+  assert.equal(axis(23, 20)[0], "18:20@40");
+  // on the half hour both ends are far enough; on the hour both are marks already
+  assert.deepEqual(axis(23, 30).map((t) => t.split("@")[0]), ["18:30", "19:00", "20:00", "21:00", "22:00", "23:00", "23:30"]);
+  assert.deepEqual(axis(23, 0).map((t) => t.split("@")[0]), ["18:00", "19:00", "20:00", "21:00", "22:00", "23:00"]);
+});
+
+test("the week's ends are marked with the weekday and the time, when they are far from a midnight", () => {
+  const svg = chartSvg("sevenDay", { resetsAt: new Date(2026, 0, 12, 8, 0).getTime(), runs: [] }, 0);
+  const labels = [...svg.matchAll(/text-anchor="middle">([^<]*)<\/text>/g)].map((m) => m[1]);
+  // Mon 08:00 to Mon 08:00: 16 hours to the first midnight is under a tenth of the week, 8 hours after the last is too
+  assert.deepEqual(labels, ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"]);
+  const late = chartSvg("sevenDay", { resetsAt: new Date(2026, 0, 12, 18, 0).getTime(), runs: [] }, 0);
+  assert.match(late, /text-anchor="middle">Mon 18:00<\/text><line class="pace"/, "18 hours after the last midnight");
+  // a reset no clock can hold (a corrupt shared file) has no marks at all, and draws without them
+  assert.doesNotMatch(chartSvg("fiveHour", { resetsAt: 1e300, runs: [] }, 0), /class="tick"/);
 });
 
 test("a short gap leaves the line unbroken, and what is short depends on the window", () => {
@@ -154,6 +183,16 @@ test("a window that has reset is not drawn, even if its readings are still in th
   const history = { fiveHour: { resetsAt: RESET, runs: [run(START, START, 10)] } };
   const page = chartPage({ nonce: "x", history, now: RESET + 1 });
   assert.match(page, /<h2>Session \(5h\)<\/h2><p class="empty">No window running/);
+});
+
+test("a state with no login to look readings up by says why there are no charts", () => {
+  assert.match(chartMessage({ status: "loading" }), /^Reading the usage/);
+  assert.match(chartMessage({ status: "noCreds" }), /^No Claude Code login found/);
+  assert.match(chartMessage({ status: "expired" }), /has expired/);
+  assert.match(chartMessage({ status: "error", error: "x" }), /^No reading yet for this login/);
+  assert.equal(chartMessage({ status: "error", error: "x", login: "abc" }), undefined);
+  assert.equal(chartMessage({ status: "ok", login: "abc", snapshot: { fiveHour: 1, sevenDay: 1, checkedAt: 0 } }), undefined);
+  assert.equal(chartMessage({ status: "rateLimited", login: "abc", retryAt: 1, rateLimitStreak: 1 }), undefined);
 });
 
 test("a message replaces the charts, escaped", () => {

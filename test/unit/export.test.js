@@ -191,11 +191,15 @@ test("a request is taken by one window only, and once", async () => {
   const { files, dir } = makeExport();
   fs.mkdirSync(dir, { recursive: true });
   assert.equal(await files.claimRequest(), false, "nothing to take");
+  assert.equal(await files.pending(), false);
   assert.equal(await files.request(), true);
+  assert.equal(await files.pending(), true, "a window can see it is waiting without taking it");
+  assert.equal(await files.pending(), true);
   const windows = Array.from({ length: 5 }, () => new UsageExport(dir));
   const taken = await Promise.all(windows.map((w) => w.claimRequest()));
   assert.equal(taken.filter(Boolean).length, 1, JSON.stringify(taken));
   assert.equal(await files.claimRequest(), false, "it is gone");
+  assert.equal(await files.pending(), false);
 });
 
 test("while another window holds the claim this one takes nothing, and the request stays for it", async () => {

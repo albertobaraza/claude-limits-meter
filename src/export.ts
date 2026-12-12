@@ -183,11 +183,7 @@ export class UsageExport {
    * no request; one left behind by a window that died is cleared once it is old, and that call takes nothing.
    */
   async claimRequest(): Promise<boolean> {
-    try {
-      await fs.access(this.requestFile);
-    } catch {
-      return false;
-    }
+    if (!(await this.pending())) return false;
     try {
       await fs.writeFile(this.claimFile, "", { flag: "wx", mode: 0o600 });
     } catch {
@@ -202,6 +198,16 @@ export class UsageExport {
       return false; // taken and removed by a window that held the claim just before this one
     } finally {
       await fs.rm(this.claimFile, { force: true }).catch(() => {});
+    }
+  }
+
+  /** Whether a request for a fresh reading is waiting, without taking it. */
+  async pending(): Promise<boolean> {
+    try {
+      await fs.access(this.requestFile);
+      return true;
+    } catch {
+      return false;
     }
   }
 

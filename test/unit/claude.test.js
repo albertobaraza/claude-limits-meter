@@ -529,6 +529,73 @@ test("macOS renews a file login only when the Keychain said, to every query, tha
   srv.close();
 });
 
+test("a Mac whose Keychain holds no login asks it once a check, not twice, and takes the user's own item first when one appears", async () => {
+  const srv = await mockServer();
+  const calls = [];
+  let item;
+  const { client } = makeClient(tmpCreds(FRESH), srv.base, {
+    platform: "darwin",
+    exec: async (_file, args) => {
+      calls.push(args.includes("-a") ? "account" : "anyAccount");
+      if (!item) throw notFound();
+      return keychainJson(item);
+    },
+  });
+  const asked = async () => {
+    calls.length = 0;
+    const result = await client.getToken();
+    return [result.token, ...calls];
+  };
+  assert.deepEqual(await asked(), ["A", "account", "anyAccount"], "the first time, both ways");
+  assert.deepEqual(await asked(), ["A", "anyAccount"], "then once: what no account holds, the user's own does not hold");
+  item = { ...FRESH, accessToken: "K" };
+  assert.deepEqual(await asked(), ["K", "anyAccount", "account"], "it holds one again: the user's own item comes first");
+  assert.deepEqual(await asked(), ["K", "account"]);
+  srv.close();
+});
+
+test("a Keychain that held no login and then fails to answer is not taken for one that still holds none", async () => {
+  const srv = await mockServer({ "/token": json({ access_token: "NEW", refresh_token: "R2", expires_in: 3600 }) });
+  let locked = false;
+  const { client } = makeClient(tmpCreds(EXPIRED), srv.base, {
+    platform: "darwin",
+    refreshEnabled: () => true,
+    exec: async () => {
+      throw locked ? Object.assign(new Error("User interaction is not allowed."), { code: 36 }) : notFound();
+    },
+  });
+  assert.equal(await client.peekToken(), undefined, "the Keychain said it holds none, which is remembered");
+  locked = true;
+  assert.deepEqual(await client.getToken(), { kind: "expired" }, "the file may be a stale copy of a login the Keychain holds");
+  assert.equal(srv.requests.length, 0, "so it is not renewed");
+  srv.close();
+});
+
+test("peekToken hands out a token that is still good and nothing else: it never renews, and asks nobody", async () => {
+  const srv = await mockServer({ "/token": json({ access_token: "NEW", refresh_token: "R2", expires_in: 3600 }) });
+  assert.equal(await makeClient(tmpCreds(FRESH), srv.base).client.peekToken(), "A");
+  assert.equal(await makeClient(tmpCreds(EXPIRED), srv.base, { refreshEnabled: () => true }).client.peekToken(), undefined);
+  assert.equal(await makeClient("/nonexistent/creds.json", srv.base).client.peekToken(), undefined);
+  assert.equal(srv.requests.length, 0);
+  srv.close();
+});
+
+test("a user the system cannot name (a container under an arbitrary uid) does not stop the extension from starting", () => {
+  const saved = { USER: process.env.USER, USERNAME: process.env.USERNAME, userInfo: os.userInfo };
+  delete process.env.USER;
+  delete process.env.USERNAME;
+  os.userInfo = () => {
+    throw Object.assign(new Error("A system error occurred: uv_os_get_passwd returned ENOENT"), { code: "ERR_SYSTEM_ERROR" });
+  };
+  try {
+    const options = c.defaultOptions({ userAgent: "t", refreshEnabled: () => false, clientId: async () => "", onWarn() {}, onNote() {} });
+    assert.equal(options.username, "");
+  } finally {
+    os.userInfo = saved.userInfo;
+    for (const name of ["USER", "USERNAME"]) if (saved[name] !== undefined) process.env[name] = saved[name];
+  }
+});
+
 test("macOS never renews a file login when the Keychain failed to answer, whatever the failure was", async () => {
   const failures = {
     "a plain error": () => new Error("spawn failed"),

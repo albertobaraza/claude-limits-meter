@@ -8,13 +8,14 @@ const {
   nextPollDelay,
   checkAllowedAt,
   CHECK_GAP_MS,
-  MIN_REFRESH_GAP_MS,
+  firstCheckDelayMs,
   DEFAULT_BACKOFF_MS,
   MAX_BACKOFF_MS,
   pollIntervalMs,
   userSetting,
   describeError,
   adoptShared,
+  followShared,
   MAX_POLL_SECONDS,
   MAX_TIMER_MS,
 } = require("../../out/state.js");
@@ -143,14 +144,22 @@ test("the timer waits the interval normally and the rate limit's time when that 
 
 test("each kind of asking reaches the API only after its gap from the last check, and after any rate limit", () => {
   const { refresh, request } = CHECK_GAP_MS;
-  assert.equal(refresh, MIN_REFRESH_GAP_MS, "a click");
+  assert.equal(refresh, 10_000, "a click");
   assert.equal(request, 60_000, "a program is held to the timer's pace, not to a click's");
-  assert.equal(checkAllowedAt(PREV, NOW, refresh), NOW + MIN_REFRESH_GAP_MS);
+  assert.equal(checkAllowedAt(PREV, NOW, refresh), NOW + refresh);
   assert.equal(checkAllowedAt(PREV, NOW, request), NOW + 60_000);
   assert.ok(checkAllowedAt(PREV, 0, request) < Date.now(), "nothing has been checked yet: no wait");
   const state = { status: "rateLimited", retryAt: NOW + 5 * 60_000, rateLimitStreak: 1 };
   assert.equal(checkAllowedAt(state, NOW, request), NOW + 5 * 60_000, "the rate limit outlasts the gap");
-  assert.equal(checkAllowedAt({ ...state, retryAt: NOW + 1_000 }, NOW, refresh), NOW + MIN_REFRESH_GAP_MS, "the gap outlasts a short limit");
+  assert.equal(checkAllowedAt({ ...state, retryAt: NOW + 1_000 }, NOW, refresh), NOW + refresh, "the gap outlasts a short limit");
+});
+
+test("a focused window checks at once when it starts; the others wait for its reading, each a little differently", () => {
+  assert.equal(firstCheckDelayMs(true), 0);
+  assert.equal(firstCheckDelayMs(false, () => 0), 1500);
+  assert.equal(firstCheckDelayMs(false, () => 0.999), 2998);
+  const real = firstCheckDelayMs(false);
+  assert.ok(real >= 1500 && real < 3000, `${real}`);
 });
 
 test("a failed token renewal is an error too", async () => {
@@ -276,6 +285,10 @@ const memoryStore = (records = {}) => ({
     this.reads++;
     return this.records[login];
   },
+  async left() {
+    const record = Object.values(this.records)[0];
+    return record?.history ?? record?.carried;
+  },
   async write(login, record) {
     this.writes++;
     this.records = { [login]: record }; // one record, like the file: the last write replaces it
@@ -322,10 +335,15 @@ test("a window that already had a newer reading keeps it when it adopts another'
   assert.equal(next.snapshot, mine);
 });
 
-test("a wait in the shared file that no 429 could have asked for is cut down", async () => {
-  const store = memoryStore({ [LOGIN]: { rateLimit: { retryAt: NOW + 10 * 24 * 3_600_000, streak: 1 } } });
-  const next = await asked(counting(), INITIAL_STATE, store);
-  assert.equal(next.retryAt, NOW + 3_600_000);
+test("a wait in the shared file that no 429 could have asked for is not believed: the bar asks, however often it is read", async () => {
+  const farOff = { rateLimit: { retryAt: NOW + 10 * 24 * 3_600_000, streak: 1 } };
+  const c = counting();
+  assert.equal((await asked(c, INITIAL_STATE, memoryStore({ [LOGIN]: farOff }))).status, "ok");
+  assert.equal(c.requests, 1);
+  // the longest wait anybody writes, an hour, still holds
+  const hour = memoryStore({ [LOGIN]: { rateLimit: { retryAt: NOW + 3_600_000, streak: 1 } } });
+  assert.equal((await asked(c, INITIAL_STATE, hour)).retryAt, NOW + 3_600_000);
+  assert.equal(c.requests, 1);
 });
 
 test("when another window's wait is over, a request is sent, and a 429 to it goes on counting from that window's streak", async () => {
@@ -363,12 +381,12 @@ test("a reading is reused only inside the window the caller names: the interval 
   assert.equal(timer.requests, 0);
 
   const manual = counting();
-  await asked(manual, OLD, store, { reuseWithinMs: MIN_REFRESH_GAP_MS });
+  await asked(manual, OLD, store, { reuseWithinMs: CHECK_GAP_MS.refresh });
   assert.equal(manual.requests, 0, "5 s old is inside 10 s");
 
   store.records[LOGIN].snapshot = { ...READING, checkedAt: NOW - 15_000 };
   const stale = counting();
-  await asked(stale, OLD, store, { reuseWithinMs: MIN_REFRESH_GAP_MS });
+  await asked(stale, OLD, store, { reuseWithinMs: CHECK_GAP_MS.refresh });
   assert.equal(stale.requests, 1, "15 s old is outside 10 s: the user asked for a fresh one");
   store.records[LOGIN].snapshot = { ...READING, checkedAt: NOW - 15_000 }; // (that request replaced it)
   const exactly = counting();
@@ -403,6 +421,21 @@ test("after a switch of token, the previous one's reading is dropped, not shown 
     rateLimit: { retryAt: NOW + 2 * DEFAULT_BACKOFF_MS, streak: 2 },
     history: undefined,
   });
+
+  // A token that expired keeps the login its reading was for, so the next one's first check can tell it is not its own:
+  // account A expires, the user signs in as B, and B's first request is a 429.
+  const expired = await asked(counting({ token: { kind: "expired" } }), { ...OLD, login: loginId("account-a") }, memoryStore());
+  assert.deepEqual(expired, { status: "expired", snapshot: OLD.snapshot, login: loginId("account-a") });
+  const shared = memoryStore();
+  const asB = await asked(counting({ usageError: new HttpError(429, "Usage fetch failed") }), expired, shared);
+  assert.equal(asB.status, "rateLimited");
+  assert.equal(asB.snapshot, undefined, "A's reading is not shown as B's");
+  assert.equal(shared.records[LOGIN].snapshot, undefined, "nor told to the other windows as B's");
+  // The same after a renewal that failed, which reads no token at all.
+  const failed = await asked(counting({ tokenError: new HttpError(400, "Token refresh failed") }), { ...OLD, login: loginId("account-a") }, memoryStore());
+  assert.equal(failed.login, loginId("account-a"));
+  const rejected = await asked(counting({ usageError: new HttpError(401, "Usage fetch failed") }), { ...OLD, login: LOGIN }, memoryStore());
+  assert.deepEqual(rejected, { status: "expired", snapshot: OLD.snapshot, login: LOGIN });
 
   const same = await asked(counting({ usageError: new Error("offline") }), { ...OLD, login: LOGIN }, memoryStore());
   assert.deepEqual(same.snapshot, OLD.snapshot, "the same login keeps its reading across a failure");
@@ -450,10 +483,41 @@ test("each reading a request takes is added to the charts' history in the shared
   await take(state, usage(21), { usageError: new Error("offline") });
   assert.equal(store.records[LOGIN].history, kept, "a failed request records nothing");
 
-  // another login's file is not this login's history
-  const other = memoryStore({ [loginId("someone-else")]: { history: kept } });
-  await check(counting(), INITIAL_STATE, () => {}, () => at, sharing(other, 0));
-  assert.equal(other.records[LOGIN].history.fiveHour.runs.length, 1);
+});
+
+test("a renewed token carries the charts' history on; another account's windows are not taken for this one's", async () => {
+  const MIN = 60_000;
+  const at = NOW + 40 * MIN;
+  const RESET = Date.parse(USAGE.five_hour.resets_at);
+  const kept = { fiveHour: { resetsAt: RESET + 400, runs: [{ from: NOW, to: NOW + MIN, pct: 20, gap: false }] } };
+  const before = loginId("the-token-before");
+  const take = (store, options) => check(counting(options), INITIAL_STATE, () => {}, () => at, sharing(store, 0));
+  const runs = (store) => store.records[LOGIN].history.fiveHour.runs.length;
+
+  // the same window (its reset differs by the fraction of a second Claude adds), and no less used: the same account
+  const renewed = memoryStore({ [before]: { history: kept } });
+  await take(renewed);
+  assert.equal(runs(renewed), 2, "the readings before the renewal are still there");
+
+  // another reset, or less used than the history says: another account
+  const otherReset = memoryStore({ [before]: { history: { fiveHour: { ...kept.fiveHour, resetsAt: RESET + 20 * MIN } } } });
+  await take(otherReset);
+  assert.equal(runs(otherReset), 1);
+  const lessUsed = memoryStore({ [before]: { history: kept } });
+  await take(lessUsed, { usage: { ...USAGE, five_hour: { ...USAGE.five_hour, utilization: 5 } } });
+  assert.equal(runs(lessUsed), 1);
+
+  // a first request that is a 429 has no reading to tell by: the history is kept aside, and claimed by the next reading
+  const limitedFirst = memoryStore({ [before]: { history: kept } });
+  await take(limitedFirst, { usageError: new HttpError(429, "Usage fetch failed") });
+  assert.deepEqual(limitedFirst.records[LOGIN].carried, kept);
+  assert.equal(limitedFirst.records[LOGIN].history, undefined, "not this login's yet: not drawn");
+  await take(limitedFirst, { usageError: new HttpError(429, "Usage fetch failed") });
+  assert.deepEqual(limitedFirst.records[LOGIN].carried, kept, "a second 429 keeps it aside still");
+  limitedFirst.records[LOGIN].rateLimit = undefined; // the wait is over
+  await take(limitedFirst);
+  assert.equal(runs(limitedFirst), 2);
+  assert.equal(limitedFirst.records[LOGIN].carried, undefined);
 });
 
 test("an error, an expired login or no login tell the other windows nothing, and a missing login is not even looked up", async () => {
@@ -537,7 +601,7 @@ test("a state read with sharing carries the login it is for, and one read withou
   const limited = await asked(counting({ usageError: new HttpError(429, "Usage fetch failed", undefined) }), OLD, store, { reuseWithinMs: 0 });
   assert.equal(limited.login, LOGIN);
   assert.equal("login" in (await check(client(), INITIAL_STATE)), false, "no sharing, no fingerprint");
-  assert.equal((await asked(counting({ token: { kind: "expired" } }), OLD, store)).login, undefined, "an expired login has none to look up");
+  assert.equal((await asked(counting({ token: { kind: "expired" } }), OLD, store)).login, undefined, "nor has a state that never had one");
 });
 
 const HERE = { status: "ok", login: LOGIN, snapshot: { fiveHour: 10, sevenDay: 20, checkedAt: NOW - 600_000 } };
@@ -593,8 +657,8 @@ test("a wait this window already has is not adopted again, but a different one i
 
 test("a wait that is over, or that no 429 could have asked for, is handled as when a check reads it", () => {
   assert.equal(adoptShared(HERE, { snapshot: READING, rateLimit: { retryAt: NOW - 1, streak: 2 } }, NOW), undefined, "over: the timer asks again");
-  const cut = adoptShared(HERE, { rateLimit: { retryAt: NOW + 10 * 24 * 3_600_000, streak: 1 } }, NOW);
-  assert.equal(cut.retryAt, NOW + 3_600_000);
+  assert.equal(adoptShared(HERE, { rateLimit: { retryAt: NOW + 10 * 24 * 3_600_000, streak: 1 } }, NOW), undefined, "not believed");
+  assert.equal(adoptShared(HERE, { rateLimit: { retryAt: NOW + 3_600_000, streak: 1 } }, NOW).retryAt, NOW + 3_600_000);
 });
 
 test("a window with no login to look up, or no login at all, follows nobody", () => {
@@ -603,4 +667,35 @@ test("a window with no login to look up, or no login at all, follows nobody", ()
   for (const state of [{ status: "loading" }, { status: "noCreds" }, { status: "expired", snapshot: HERE.snapshot }]) {
     assert.equal(adoptShared(state, record, NOW), undefined, state.status);
   }
+  const expired = { status: "expired", snapshot: HERE.snapshot, login: LOGIN };
+  assert.equal(adoptShared(expired, { snapshot: READING }, NOW), undefined, "a reading taken with a token that has expired since");
+});
+
+test("a window that only follows notices that its login was renewed, and follows under the new token without asking", async () => {
+  const renewed = loginId("renewed");
+  const peeking = (token) => ({ peeks: 0, async peekToken() { this.peeks++; return token; } });
+  const logged = [];
+  const follow = (c, state, store) => followShared(c, state, store, () => NOW, (m) => logged.push(m));
+
+  // the file still holds this login's record: the login is not looked at
+  const own = peeking("renewed");
+  assert.equal((await follow(own, HERE, memoryStore({ [LOGIN]: { snapshot: READING } }))).snapshot, READING);
+  assert.equal(own.peeks, 0);
+
+  // another window wrote under the renewed token: its reading is shown, and the old one, which may be another account's, is not kept
+  const store = memoryStore({ [renewed]: { rateLimit: { retryAt: NOW + 90_000, streak: 1 } } });
+  const limited = await follow(peeking("renewed"), HERE, store);
+  assert.deepEqual(limited, { status: "rateLimited", login: renewed, snapshot: undefined, retryAt: NOW + 90_000, rateLimitStreak: 1 });
+  const read = await follow(peeking("renewed"), HERE, memoryStore({ [renewed]: { snapshot: { ...READING, checkedAt: NOW - 700_000 } } }));
+  assert.equal(read.login, renewed);
+  assert.equal(read.snapshot.checkedAt, NOW - 700_000, "even one older than the reading on screen: that one was the other token's");
+  // a token that expired comes back the same way
+  const back = await follow(peeking("renewed"), { status: "expired", snapshot: HERE.snapshot, login: LOGIN }, memoryStore({ [renewed]: { snapshot: READING } }));
+  assert.deepEqual(back, { status: "ok", login: renewed, snapshot: READING });
+
+  // nothing to follow: the same token, none that is good, a record for neither, or a state with no login
+  assert.equal(await follow(peeking("T"), HERE, store), undefined);
+  assert.equal(await follow(peeking(undefined), HERE, store), undefined);
+  assert.equal(await follow(peeking("a-third"), HERE, store), undefined);
+  assert.equal(await follow(peeking("renewed"), { status: "loading" }, store), undefined);
 });

@@ -7,7 +7,7 @@
 // request in that folder and waits for the usage file to change. Free of any `vscode` import, and of claude.ts.
 
 import { UsageExport, stateDir, type Usage } from "./export";
-import { pct, span } from "./format";
+import { pct, resetMs, span } from "./format";
 
 export const EXIT = { room: 0, limit: 1, unknown: 2 } as const;
 
@@ -67,7 +67,7 @@ export function parseArgs(argv: string[]): Options | { error: string } {
 }
 
 function windowText(label: string, window: Usage["fiveHour"], now: number): string {
-  const reset = window.resetsAt === null ? Number.NaN : Date.parse(window.resetsAt);
+  const reset = resetMs(window.resetsAt);
   const resets = Number.isNaN(reset) ? "" : reset > now ? ` (resets in ${span(reset - now)})` : " (resets now)";
   return `${label} ${pct(window.percent)}${resets}`;
 }
