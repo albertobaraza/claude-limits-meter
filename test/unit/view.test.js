@@ -120,12 +120,12 @@ test("resetTimeFormat clockTime shows the time each window resets at instead of 
   assert.match(show(ok, clock).markdown, /\| 2h 13m \| · \| 12:13 \|/);
   assert.match(show(ok, clock).markdown, /\| 3d 17h \| · \| Mon 03:00 \|/);
   const [session, week] = menuEntries(ok, now);
-  assert.equal(session.description, "████░░░░░░ 42%   ⏱ 2h 13m · 12:13");
-  assert.equal(week.description, "██░░░░░░░░ 18%   ⏱ 3d 17h · Mon 03:00");
+  assert.equal(session.description, "▰▰▰▰▱▱▱▱▱▱ 42%   ⏱ 2h 13m · 12:13");
+  assert.equal(week.description, "▰▰▱▱▱▱▱▱▱▱ 18%   ⏱ 3d 17h · Mon 03:00");
   // A reset that has passed or is unknown has no time to give: the menu says "now" or "?" alone.
   const [passed] = menuEntries(ok, new Date(2026, 0, 1, 13, 0).getTime());
-  assert.equal(passed.description, "████░░░░░░ 42%   ⏱ now");
-  assert.equal(menuEntries(noReset, now)[1].description, "██░░░░░░░░ 18%   ⏱ ?");
+  assert.equal(passed.description, "▰▰▰▰▱▱▱▱▱▱ 42%   ⏱ now");
+  assert.equal(menuEntries(noReset, now)[1].description, "▰▰▱▱▱▱▱▱▱▱ 18%   ⏱ ?");
 });
 
 test("the two windows are marked by codicons, not by \"5h\" and \"7d\", and never by the rate limit's clock", () => {
@@ -206,7 +206,7 @@ test("the hover lists both windows one above the other, each with its usage, the
   ]);
   assert.doesNotMatch(markdown, /\(5h\)|\(7d\)|Used|Resets/, "no header and no window lengths: they are in the click menu");
   assert.match(markdown, /_Last checked: 14:32_/);
-  assert.doesNotMatch(markdown, /[█░⏱]/, "the bars are in the click menu");
+  assert.doesNotMatch(markdown, /[▰▱⏱]/, "the bars are in the click menu");
   assert.doesNotMatch(markdown, /```/);
 });
 
@@ -363,8 +363,8 @@ test("the menu lists both windows with bars and reset times, when they were chec
       "$(gear) Settings",
     ],
   );
-  assert.equal(entries[0].description, `████░░░░░░ 42%   ⏱ 2h 13m · ${SESSION_AT}`);
-  assert.equal(entries[1].description, `██░░░░░░░░ 18%   ⏱ 4d 2h · ${WEEK_AT}`);
+  assert.equal(entries[0].description, `▰▰▰▰▱▱▱▱▱▱ 42%   ⏱ 2h 13m · ${SESSION_AT}`);
+  assert.equal(entries[1].description, `▰▰▱▱▱▱▱▱▱▱ 18%   ⏱ 4d 2h · ${WEEK_AT}`);
   assert.equal(entries[2].description, "14:32");
   assert.equal(entries[3].separator, true);
   assert.deepEqual(entries.filter((e) => e.action).map((e) => e.action), ["refresh", "showCharts", "openUsage", "openCredentials", "openSettings"]);

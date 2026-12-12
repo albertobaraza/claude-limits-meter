@@ -11,8 +11,8 @@ Session · 42% · 2h 13m · 15:40                 ← hover: both windows, lined
 Weekly  · 18% · 4d 2h  · Mon 03:00
 Last checked: 14:32
 
-Session (5h)  ████░░░░░░ 42%   ⏱ 2h 13m · 15:40   ← click: the details
-Weekly (7d)   ██░░░░░░░░ 18%   ⏱ 4d 2h · Mon 03:00
+Session (5h)  ▰▰▰▰▱▱▱▱▱▱ 42%   ⏱ 2h 13m · 15:40   ← click: the details
+Weekly (7d)   ▰▰▱▱▱▱▱▱▱▱ 18%   ⏱ 4d 2h · Mon 03:00
 Last checked  14:32
 ```
 
