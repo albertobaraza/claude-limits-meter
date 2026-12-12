@@ -93,7 +93,7 @@ the UI side.
 - **The shared file holds no token**, only readings, a wait and `loginId` (a one-way fingerprint). A record is used only
   for the login it was written for, and a bad file is read as empty. Keep it that way: it is not a place for credentials.
 - **The charts never cause a request.** They draw only the readings the existing checks took (the timer while a window is
-  focused, Refresh Now, a program's request), so a stretch nobody checked is a gap, drawn as one. Opening, showing or
+  focused, Refresh Now, a program's request), so a stretch nobody checked is a gap, drawn as one (dotted) once it is long enough to see: 2% of the window. Opening, showing or
   redrawing the charts reads the shared file and nothing else, and there is no setting that checks while unfocused.
 - **The command line never touches a login.** `export.ts` and `cli.ts` do not import `claude.ts`, only `format.ts` and
   `util.ts` (a unit test reads their `require`s), the usage file has no `loginId`, and the only thing a program can make the extension do is one ordinary
