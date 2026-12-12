@@ -134,7 +134,7 @@ jobs:
       # A failed scenario also leaves a screenshot of the window where it failed.
       - name: Keep the screenshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ui-screenshots
           path: .vscode-test/screenshots

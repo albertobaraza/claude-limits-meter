@@ -225,7 +225,12 @@ async function main() {
   if (failed) throw new Error(`${failed} UI scenarios failed`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Exit when done rather than wait for Node to run out of work: a helper process VS Code started can outlive the window
+// and hold this one's pipes open, which kept a passing run waiting until CI's timeout cancelled it.
+main().then(
+  () => process.exit(0),
+  (err) => {
+    console.error(err);
+    process.exit(1);
+  },
+);

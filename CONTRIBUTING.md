@@ -10,7 +10,12 @@ renewal) and [CLAUDE.md](CLAUDE.md) for how the code is organised. To get a clon
 `main` is the only long-lived branch and **nobody pushes to it**: it is reached by merging a pull request.
 
 - Branch off `main` for all changes.
-- Use the format `<issue-id-or-NO-ISSUE>/<short-description>` (e.g. `42/keychain-prompt-hint`, `NO-ISSUE/typo-fix`).
+- Use the format `<issue-id-or-NO-ISSUE>/<short-description>` (e.g. `42/keychain-prompt-hint`, `NO-ISSUE/typo-fix`);
+  auto mode's batches are `batch/auto-<date>`.
+- A branch is a batch: several tasks go on one branch, each in its own commits, and its pull request is opened only
+  once CI's checks pass locally (the `pr` skill's local gate). Every merge to `main` is a release, and with
+  Marketplace publishing on, an update every user installs; a batch makes it one release instead of several. A branch
+  of its own only for what must ship apart, such as an urgent fix.
 - Create branches with `--no-track` (`git checkout -b <name> --no-track`), so a later plain `git push` can never land on
   `main`. `scripts/setup.sh` also sets `branch.autoSetupMerge false` for this checkout.
 - Direct commits to `main` are blocked by a pre-commit hook, and a push whose destination is `main` by a pre-push hook.
@@ -27,7 +32,8 @@ docs: token renewal explained in the README
 ```
 
 Valid types: `feat`, `fix`, `chore`, `docs`, `refactor`, `style`, `test`. Split unrelated concerns into separate
-commits. Never add a `Co-Authored-By` trailer. The `commit-msg` hook and CI both check this
+commits. A commit for an issue ends with ` (#42)`: the `pr` skill links every issue so named. Never add a
+`Co-Authored-By` trailer. The `commit-msg` hook and CI both check this
 (`scripts/check-commit-message.js`).
 
 | Type       | Use for                                                                  |
@@ -119,31 +125,38 @@ A plain description of the branch's overall change, under 70 characters.
 
 GitHub pre-fills the description with the `Summary`/`Test plan` [template](.github/pull_request_template.md); fill it in
 reflecting the branch's net effect, and keep the test plan to manual-verification steps only: skip anything already
-covered by CI. If the branch name starts with an issue number (`42/...`), start the description with `Resolves #42`.
+covered by CI. Start the description with a `Resolves #42` line for each issue the branch resolves (its name's number,
+and those its commits end with), so GitHub closes them on merge.
+
+Before opening one, or pushing to one that is open, run CI's checks locally: each push runs the whole matrix again.
+The `pr` skill's step 4 is the list (typecheck, the coverage gate, the package check, `npm audit`, the commit
+messages, the hygiene hooks, Gitleaks, and the integration and UI tests when the extension changed).
 
 > **Note:** the `pr` skill can do all of this for you.
 
 ## Auto mode
 
-The `commit` skill commits and pushes the feature branch, `changelog` pushes its commit, and `pr`
-rebases the branch onto `main` if it is behind, runs `changelog` itself when CI's changelog
-check would fail without it (a watched path changed and there is no entry, the entry is older
-than the last such change, or the version and the top entry differ), and opens or refreshes the
-pull request. They stop only for an anomaly, which the commit skill lists (a rebase conflict that
-is not mechanical is one). They never push to `main`, never force-push (bar
-`--force-with-lease` right after that rebase), never skip hooks, and never merge.
+The [`commit`](.claude/skills/commit) skill commits and pushes the feature branch, [`changelog`](.claude/skills/changelog)
+pushes its commit, and [`pr`](.claude/skills/pr) rebases the branch onto `main` if it is behind, runs `changelog` itself
+when CI's changelog check would fail without it (a watched path changed and there is no entry, the entry is older than
+the last such change, or the version and the top entry differ), runs the local gate, and opens or refreshes the pull
+request. They stop only for an anomaly, which the commit skill lists (a rebase conflict that is not mechanical is one).
+They never push to `main`, never force-push (bar `--force-with-lease` right after that rebase), and never skip hooks. A
+merge (which releases) is the [`merge`](.claude/skills/merge) skill's, and runs only when you ask for one or in auto
+mode: it merges a pull request that is up to date with `main` and green on every check, pinned to the commit CI
+checked, and follows the Release workflow it starts. Publishing by hand is never Claude's.
 
-`/auto on` (the `auto` skill) adds the picking for as long as it is on: Claude picks open issues by
-Priority, works each in a subagent of its own through to a pull request with green CI, and takes the
-next one. A choice of yours that can wait for the pull request's review goes on with Claude's
-recommendation and is noted; an issue that cannot go on without you is parked with its question,
-without asking you, and the loop goes on with the others. Both go into the run's one report,
-`uncommitted/reports/auto-<date>.md` (ignored by git): a Summary, and the Open points under each
-issue, to go through together. It leaves untriaged issues, the ones that ask for a decision, and
-anything that needs work outside the repo to you. `/auto on 42` names the issue instead: Claude
-works that one, whatever its Priority, and stops when its pull request is green. `/auto off`
-switches it off, `/auto status` says where it is. The flag is a file inside `.git`, so it is never
-committed.
+`/auto on` (the [`auto`](.claude/skills/auto) skill) adds the picking for as long as it is on: Claude picks open issues
+by Priority and works them one after another, each in a subagent, bundling them on one batch branch; the batch becomes
+one pull request when the loop is about to stop (or after `--batch N` issues), merged, and so released, when CI is
+green and nothing in it is left for you to review (a release that fails stops the loop). A choice of yours that can
+wait for the pull request's review goes on with Claude's recommendation and is noted; an issue that cannot go on
+without you is parked with its question, without asking you, and the loop goes on with the others. Both go into the
+run's one report, `uncommitted/reports/auto-<date>.md` (ignored by git): a Summary, and the Open points under each
+issue's number, to go through together. It leaves untriaged issues, the ones that ask for a decision, and anything
+that needs work outside the repo to you. `/auto on 42` names the issue instead: Claude works that one, whatever its
+Priority, as a batch of one, and stops once its pull request is merged or waits for you. `/auto off` switches it off,
+`/auto status` says where it is. The flag is a file inside `.git`, so it is never committed.
 
 ## Security review
 
@@ -177,7 +190,7 @@ Other extensions and anything else running as the user are not a boundary: they 
 | The command line: the folder other programs read and leave requests in, the launcher, `src/export.ts` and `src/cli.ts` | [`DESKTOP-MOBILE-AND-LOCAL-IPC.md`](.claude/skills/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md) (local-file and local-IPC classes) |
 | Text from outside shown in the tooltip or menu | [`ATTACK-CLASSES.md`](.claude/skills/security-audit/ATTACK-CLASSES.md) (injection); the browser-only classes in `CLIENT-SIDE.md` do not apply |
 
-Memory safety, the RPC, cloud, AI and data-isolation checklists do not apply here.
+No checklist is ruled out, even those that look far from a VS Code extension (memory safety, RPC, cloud, AI, data isolation): the security review of November 2026 found leads under exactly the ones each repository had said did not apply.
 
 The skill's bar is higher than `SECURITY.md`'s scope, and that is on purpose. It confirms a finding only when a
 lower-trust principal crosses a boundary and gets something; a gap that needs a network position, or that is only missing
@@ -245,9 +258,10 @@ A change to the logic comes with a test. Code that needs the `vscode` API stays 
 ## Claude Code
 
 The project carries instructions for Claude Code in [CLAUDE.md](CLAUDE.md) and skills in `.claude/skills/`: `commit`,
-`pr`, `changelog`, `ci`, `todo`, `auto`, `run`, `release` and `security-audit` (see "Security review" above).
-`.claude/settings.json` denies Claude `gh pr merge` and publishing. `commit`, `changelog` and `pr` push the feature
-branch themselves (see "Auto mode" above for what they never do); a merge, which releases, and publishing stay yours.
+`pr`, `changelog`, `ci`, `merge`, `release`, `todo`, `auto`, `run` and `security-audit` (see "Security review"
+above). `commit`, `changelog` and `pr` push the feature branch themselves (see "Auto mode" above for what they never
+do); `merge` merges, which releases, only when you ask or in auto mode. `.claude/settings.json` denies Claude
+publishing by hand, which stays yours.
 
 The `todo` skill keeps a local, untracked `TODO.md` at the repo root as a scratch backlog: it turns the entries into
 GitHub issues (on the "Claude" project board, with a priority) and clears them from the file.
