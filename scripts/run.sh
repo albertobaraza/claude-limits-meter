@@ -11,7 +11,8 @@
 #   ./scripts/run.sh down     the same stop, from another terminal.
 #
 # After a change to src/, run it again: the image is rebuilt (the dependencies are cached, so it takes seconds) and the
-# extension in the new window is the new code. VSCODE_PORT and MOCK_PORT change the two ports.
+# extension in the new window is the new code. VSCODE_PORT and MOCK_PORT change the two ports. The usage charts start with
+# a session and a week of made-up readings that end where the mock's answer begins; SEED_HISTORY=0 starts them empty.
 #
 # The extension is not told it is being tested: it asks https://api.anthropic.com, which in the compose network is the mock,
 # over TLS with a certificate the mock makes at every start. The only things shared with your machine are the two ports, on

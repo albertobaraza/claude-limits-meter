@@ -26,4 +26,9 @@ cat > "$HOME/.local/share/code-server/User/settings.json" <<'JSON'
 }
 JSON
 
+# A session and a week already under way, so the charts (Show Usage Charts) have lines to draw at once. SEED_HISTORY=0 skips it.
+if [ "${SEED_HISTORY:-1}" != 0 ]; then
+    /usr/lib/code-server/lib/node "$HOME/seed/seed-history.js"
+fi
+
 exec code-server --auth none --bind-addr 0.0.0.0:8080 --disable-telemetry --disable-update-check "$HOME/project"

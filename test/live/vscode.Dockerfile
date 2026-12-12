@@ -18,5 +18,8 @@ FROM codercom/code-server:4.145.2
 COPY --from=package --chown=coder:coder /app/claude-limits-meter-*.vsix /home/coder/claude-limits-meter.vsix
 RUN code-server --install-extension /home/coder/claude-limits-meter.vsix && rm /home/coder/claude-limits-meter.vsix
 
+# The charts' readings to start with (seed-history.js), written by the extension's own compiled code.
+COPY --from=package --chown=coder:coder /app/out /home/coder/seed/out
+COPY --chown=coder:coder test/live/vscode/seed-history.js /home/coder/seed/seed-history.js
 COPY --chown=coder:coder test/live/vscode/entrypoint.sh /home/coder/entrypoint.sh
 ENTRYPOINT ["bash", "/home/coder/entrypoint.sh"]

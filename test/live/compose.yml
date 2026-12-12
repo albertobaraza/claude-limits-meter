@@ -40,6 +40,8 @@ services:
     environment:
       # Node reads this once, at start: the mock's certificate authority is trusted by the extension host.
       NODE_EXTRA_CA_CERTS: /shared-certs/ca.pem
+      # 0: the charts start empty, as a new user sees them; otherwise they start with a session and a week of readings.
+      SEED_HISTORY: ${SEED_HISTORY:-1}
     volumes:
       - shared-certs:/shared-certs:ro
       - claude-home:/home/coder/.claude
