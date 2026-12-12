@@ -8,7 +8,28 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { isNumber, isObject, tmpName } from "./util";
 
-export const CREDS_PATH = path.join(os.homedir(), ".claude", ".credentials.json");
+/**
+ * The home folder. A user with no passwd entry (a container run under an arbitrary uid) and no `HOME` has none, and Node
+ * throws; the root then stands in, where no login is found, instead of the extension failing to start.
+ */
+function homeDir(): string {
+  try {
+    return os.homedir();
+  } catch {
+    return path.parse(process.cwd()).root;
+  }
+}
+
+/** The account name the Keychain is asked under, or "" when the system cannot name the user (see `homeDir`): not worth a crash. */
+function userName(): string {
+  try {
+    return process.env.USER || process.env.USERNAME || os.userInfo().username;
+  } catch {
+    return "";
+  }
+}
+
+export const CREDS_PATH = path.join(homeDir(), ".claude", ".credentials.json");
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 /** Not found through PATH: whoever controls PATH would otherwise choose the program that answers for the Keychain. */
 const SECURITY_BIN = "/usr/bin/security";
@@ -56,7 +77,7 @@ export function defaultOptions(
     tokenUrl: TOKEN_URL,
     usageUrl: USAGE_URL,
     platform: process.platform,
-    username: process.env.USER || process.env.USERNAME || os.userInfo().username,
+    username: userName(),
     exec: defaultExec,
     now: Date.now,
     ...o,
@@ -216,16 +237,26 @@ type KeychainQuery = "account" | "anyAccount";
 /**
  * The login the Keychain holds, or `absent` when `security` said, for every query, that it holds none (and not that it failed).
  * `first` is the query to try first (the one that found the login last time, so a check usually starts one process, not two);
- * `found` says which query found it.
+ * `found` says which query found it. `wasAbsent` says it held none last time: then one process asks whether that is still
+ * so, under any account, since what no account holds the user's own does not hold either. Only once it holds one again are
+ * the queries run in their order, so the user's own item still comes first.
  */
 async function readKeychain(
   opts: ClaudeOptions,
-  first: KeychainQuery = "account",
+  first: KeychainQuery,
+  wasAbsent: boolean,
 ): Promise<{ creds?: OAuthCreds; absent: boolean; found?: KeychainQuery }> {
   const queries: Record<KeychainQuery, string[]> = {
     account: ["find-generic-password", "-a", opts.username, "-s", KEYCHAIN_SERVICE, "-w"],
     anyAccount: ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
   };
+  if (wasAbsent) {
+    const stillAbsent = await opts.exec(SECURITY_BIN, queries.anyAccount).then(
+      () => false,
+      (e: unknown) => (e as { code?: unknown }).code === SECURITY_ITEM_NOT_FOUND,
+    );
+    if (stillAbsent) return { absent: true };
+  }
   const order: KeychainQuery[] = first === "account" ? ["account", "anyAccount"] : ["anyAccount", "account"];
   let absent = true;
   for (const query of order) {
@@ -262,6 +293,8 @@ export class ClaudeClient {
   private refreshFailure?: { until: number; error: HttpError; token: string };
   /** The Keychain query that found the login last, tried first next time (macOS). */
   private keychainQuery: KeychainQuery = "account";
+  /** The Keychain held no login last time (macOS with a file login, or none): one process asks again, not two. */
+  private keychainAbsent = false;
 
   constructor(private readonly opts: ClaudeOptions) {}
 
@@ -274,16 +307,26 @@ export class ClaudeClient {
    * false for a file read only because the Keychain failed to answer: that file may be a stale copy of the login the
    * Keychain still holds, and renewing it would rotate a refresh token Claude Code is relying on.
    */
-  private async load(): Promise<{ creds: OAuthCreds; source: "keychain" | "file"; fileIsTheLogin: boolean } | undefined> {
+  private async load(): Promise<{ creds: OAuthCreds; fileIsTheLogin: boolean } | undefined> {
     let keychainAbsent = true;
     if (this.opts.platform === "darwin") {
-      const keychain = await readKeychain(this.opts, this.keychainQuery);
+      const keychain = await readKeychain(this.opts, this.keychainQuery, this.keychainAbsent);
+      this.keychainAbsent = keychain.absent;
       if (keychain.found) this.keychainQuery = keychain.found;
-      if (keychain.creds) return { creds: keychain.creds, source: "keychain", fileIsTheLogin: false };
+      if (keychain.creds) return { creds: keychain.creds, fileIsTheLogin: false };
       keychainAbsent = keychain.absent;
     }
     const creds = await readCredsFile(this.opts);
-    return creds && { creds, source: "file", fileIsTheLogin: keychainAbsent };
+    return creds && { creds, fileIsTheLogin: keychainAbsent };
+  }
+
+  /**
+   * The access token the login holds right now, if it is still good. It reads the login and nothing else: no renewal, no
+   * request. For a window that is not checking, to tell that the login it shows was renewed (see `followShared` in state.ts).
+   */
+  async peekToken(): Promise<string | undefined> {
+    const creds = (await this.load())?.creds;
+    return creds && this.isFresh(creds) ? creds.accessToken : undefined;
   }
 
   /**
@@ -298,21 +341,20 @@ export class ClaudeClient {
     const loaded = await this.load();
     // A login that was logged out or replaced since the renewal we could not save is not the login we renewed.
     if (this.unsaved && (!loaded || loaded.creds.refreshToken !== this.unsaved.base)) this.unsaved = undefined;
-    let creds = loaded?.creds;
-    const fromUnsaved = !!this.unsaved && (!creds || (this.unsaved.creds.expiresAt ?? 0) > (creds.expiresAt ?? 0));
-    if (fromUnsaved) creds = this.unsaved!.creds;
-    if (!creds) return { kind: "none" };
+    if (!loaded) return { kind: "none" };
+    /** The renewal we could not save, while it is still newer than what the login holds. */
+    const unsaved = this.unsaved && (this.unsaved.creds.expiresAt ?? 0) > (loaded.creds.expiresAt ?? 0) ? this.unsaved : undefined;
+    const creds = unsaved?.creds ?? loaded.creds;
     if (this.isFresh(creds)) return { kind: "ok", token: creds.accessToken };
 
-    const canWrite = !loaded || (loaded.source === "file" && loaded.fileIsTheLogin);
-    if (!creds.refreshToken || !canWrite || !this.opts.refreshEnabled()) return { kind: "expired" };
+    if (!creds.refreshToken || !loaded.fileIsTheLogin || !this.opts.refreshEnabled()) return { kind: "expired" };
 
     // A refresh token the server has refused is not sent again for a while: it would be refused again, and each attempt
     // puts the token in another request.
     const failed = this.refreshFailure;
     if (failed && failed.token === creds.refreshToken && this.opts.now() < failed.until) throw failed.error;
 
-    const base = fromUnsaved ? this.unsaved!.base : creds.refreshToken;
+    const base = unsaved ? unsaved.base : creds.refreshToken;
     try {
       const data = await this.refresh(creds.refreshToken);
       const next: OAuthCreds = {
@@ -528,7 +570,8 @@ export async function findClientId(extensionDirs: string[]): Promise<string | un
       const js = await fs.readFile(path.join(dir, "extension.js"), "utf8");
       for (const m of js.matchAll(CLIENT_ID_CONFIG)) {
         const suffix = /OAUTH_FILE_SUFFIX:"([^"]*)"/.exec(m[2]);
-        if (!suffix || suffix[1] === "") return m[1];
+        // A copy: a match is a slice of the text it was found in, and keeping it would keep the whole bundle in memory.
+        if (!suffix || suffix[1] === "") return Buffer.from(m[1]).toString();
       }
     } catch {
       // not there, try the next one

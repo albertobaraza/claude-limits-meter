@@ -41,6 +41,22 @@ test("the charts' history is written and read back with the record, and alone it
   assert.deepEqual(await store.read("login-a"), { snapshot: SNAPSHOT }, "a bad history is dropped, the reading kept");
 });
 
+test("the history a token left can be read by the next one, to carry on from; nothing else of the record can", async () => {
+  const { store } = makeStore();
+  const history = { sevenDay: { resetsAt: 9_000_000, runs: [{ from: 1_000_000, to: 1_060_000, pct: 12, gap: false }] } };
+  assert.equal(await store.left(), undefined, "no file");
+  await store.write("the-token-before", { snapshot: SNAPSHOT, history });
+  assert.equal(await store.read("renewed"), undefined);
+  assert.deepEqual(await store.left(), history);
+  // kept aside under the new token (its first request was a 429), it is read back with the record and still there to carry on from
+  const record = { rateLimit: { retryAt: 123_456, streak: 1 }, carried: history };
+  await store.write("renewed", record);
+  assert.deepEqual(await store.read("renewed"), record);
+  assert.deepEqual(await store.left(), history);
+  await store.write("renewed", { snapshot: SNAPSHOT });
+  assert.equal(await store.left(), undefined);
+});
+
 test("a record of one login is nothing for another: a reading is never shown for the wrong account", async () => {
   const { store } = makeStore();
   await store.write("login-a", { snapshot: SNAPSHOT });

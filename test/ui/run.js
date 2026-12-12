@@ -20,7 +20,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { downloadAndUnzipVSCode, resolveCliPathFromVSCodeExecutablePath } = require("@vscode/test-electron");
 const { _electron } = require("playwright-core");
-const { ENV, cleanEnv, homeEnv, launchArgs, makeScratch, writeLogin } = require("../integration/common");
+const { ENV, cleanEnv, homeEnv, launchArgs, makeScratch, pruneDownloads, writeLogin } = require("../integration/common");
 
 const root = path.resolve(__dirname, "..", "..");
 const manifest = require(path.join(root, "package.json"));
@@ -204,6 +204,7 @@ async function main() {
       version: process.env.VSCODE_VERSION || "stable",
       cachePath: path.join(root, ".vscode-test"),
     });
+    for (const name of pruneDownloads()) console.log(`  removed an old VS Code download: .vscode-test/${name}`);
     installExtension(executable, vsix, scratch);
     console.log(`  installed ${EXTENSION_DIR} from the packaged .vsix`);
 

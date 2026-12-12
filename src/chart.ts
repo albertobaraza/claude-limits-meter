@@ -2,13 +2,10 @@
 // history.ts kept. Each chart runs from the window's start to its reset, with a dashed line from 0% to 100% across it: the
 // steady pace that uses the whole limit exactly at the reset. Pure strings, free of any `vscode` import.
 
-import { clockTime, duration, pct, resetClock } from "./format";
-import { WINDOW_MS, current, maxGapMs, type History, type Series, type WindowKey } from "./history";
-import type { Snapshot } from "./state";
-import { WARN_PCT } from "./view";
-
-const TITLES: Record<WindowKey, string> = { fiveHour: "Session (5h)", sevenDay: "Weekly (7d)" };
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+import { clockTime, dayClock, duration, pct, resetMs, weekday, weekdayClock } from "./format";
+import { WINDOW_MS, current, type History, type Run, type Series, type WindowKey } from "./history";
+import type { Snapshot, State } from "./state";
+import { WARN_PCT, WINDOW_TITLE } from "./view";
 
 /** The chart's size in SVG units; the page scales it to the width of the editor. */
 const W = 640;
@@ -27,7 +24,10 @@ function esc(s: string): string {
  */
 const SHOWN_GAP_SHARE = 0.02;
 
-const shownGapMs = (key: WindowKey) => Math.max(maxGapMs(60_000), WINDOW_MS[key] * SHOWN_GAP_SHARE);
+const shownGapMs = (key: WindowKey) => WINDOW_MS[key] * SHOWN_GAP_SHARE;
+
+/** Whether the line is broken between `prev` and `run`, the run after it: nobody checked for long enough to show. */
+const brokenBetween = (key: WindowKey, prev: Run, run: Run) => run.gap && run.from - prev.to >= shownGapMs(key);
 
 /** A number for an SVG attribute: a tenth of a unit is finer than a pixel. */
 const n = (x: number) => String(Math.round(x * 10) / 10);
@@ -53,20 +53,33 @@ export function projection(series: Series, key: WindowKey): { full: number } | {
 
 /** A time on the chart's axis and in its tooltips: the clock, with the weekday in front for the week. */
 function when(at: number, key: WindowKey): string {
-  return key === "sevenDay" ? `${WEEKDAYS[new Date(at).getDay()]} ${clockTime(at)}` : clockTime(at);
+  return key === "sevenDay" ? weekdayClock(at) : clockTime(at);
 }
 
-/** The ticks of the time axis: every local hour for the session, every local midnight for the week. */
+/**
+ * How far an end of the axis is from the nearest mark before it gets one of its own, as a share of the window: half an hour
+ * of the session, 17 hours of the week. Closer than that, the two labels would run into each other.
+ */
+const EDGE_MARK_SHARE = 0.1;
+
+/**
+ * The ticks of the time axis: every local hour for the session, every local midnight for the week. A window seldom starts
+ * and ends on one, so an end that is far from the nearest of them is marked too, with its time: a session that resets at
+ * 23:50 would otherwise end 50 minutes after the last time the axis names.
+ */
 function ticks(start: number, end: number, key: WindowKey): { at: number; label: string }[] {
   const out: { at: number; label: string }[] = [];
   const d = new Date(start);
   if (key === "fiveHour") d.setMinutes(0, 0, 0);
   else d.setHours(0, 0, 0, 0);
   while (d.getTime() <= end) {
-    if (d.getTime() >= start) out.push({ at: d.getTime(), label: key === "fiveHour" ? clockTime(d.getTime()) : WEEKDAYS[d.getDay()] });
+    if (d.getTime() >= start) out.push({ at: d.getTime(), label: key === "fiveHour" ? clockTime(d.getTime()) : weekday(d.getTime()) });
     if (key === "fiveHour") d.setHours(d.getHours() + 1);
     else d.setDate(d.getDate() + 1);
   }
+  const edge = WINDOW_MS[key] * EDGE_MARK_SHARE;
+  if ((out[0]?.at ?? end) - start >= edge) out.unshift({ at: start, label: when(start, key) });
+  if (end - (out[out.length - 1]?.at ?? start) >= edge) out.push({ at: end, label: when(end, key) });
   return out;
 }
 
@@ -79,7 +92,6 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   const x = (t: number) => PAD.left + (Math.min(Math.max(t, start), end) - start) * (PLOT_W / WINDOW_MS[key]);
   const y = (p: number) => PAD.top + (1 - Math.max(0, p) / top) * PLOT_H;
   const base = y(0);
-  const shownGap = shownGapMs(key);
   const parts: string[] = [];
 
   parts.push(`<rect class="warn" x="${n(x(start))}" y="${n(y(top))}" width="${n(PLOT_W)}" height="${n(y(WARN_PCT) - y(top))}"/>`);
@@ -99,7 +111,7 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   let area = "";
   runs.forEach((r, i) => {
     const prev = runs[i - 1];
-    const broken = prev !== undefined && r.gap && r.from - prev.to >= shownGap;
+    const broken = prev !== undefined && brokenBetween(key, prev, r);
     if (broken) {
       parts.push(`<line class="across" x1="${n(x(prev.to))}" y1="${n(y(prev.pct))}" x2="${n(x(r.from))}" y2="${n(y(r.pct))}"/>`);
     }
@@ -115,7 +127,7 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   }
 
   // Now, only when it is well past the last reading: otherwise the dot at the end of the line already says where it is.
-  if (now > start && now < end && (!last || now - last.to >= shownGap)) {
+  if (now > start && now < end && (!last || now - last.to >= shownGapMs(key))) {
     parts.push(`<line class="now" x1="${n(x(now))}" x2="${n(x(now))}" y1="${n(y(top))}" y2="${n(base)}"><title>Now</title></line>`);
   }
   if (last) parts.push(`<circle class="dot" cx="${n(x(last.to))}" cy="${n(y(last.pct))}" r="4"/>`);
@@ -131,8 +143,8 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   }
 
   const aria = last
-    ? `${TITLES[key]}: ${pct(last.pct)} at ${when(last.to, key)}, steady pace there ${pct(paceAt(series, key, last.to))}`
-    : `${TITLES[key]}: no readings yet`;
+    ? `${WINDOW_TITLE[key]}: ${pct(last.pct)} at ${when(last.to, key)}, steady pace there ${pct(paceAt(series, key, last.to))}`
+    : `${WINDOW_TITLE[key]}: no readings yet`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
 }
 
@@ -141,7 +153,7 @@ export function summary(key: WindowKey, series: Series): string {
   const last = series.runs[series.runs.length - 1];
   if (!last) return "No readings in this window yet.";
   const diff = Math.trunc(last.pct - paceAt(series, key, last.to));
-  const against = diff === 0 ? "on the steady pace" : `${Math.abs(diff)} points ${diff > 0 ? "over" : "under"} the steady pace`;
+  const against = diff === 0 ? "on the steady pace" : `${Math.abs(diff)} ${Math.abs(diff) === 1 ? "point" : "points"} ${diff > 0 ? "over" : "under"} the steady pace`;
   const p = projection(series, key);
   const heading = !p
     ? ""
@@ -159,7 +171,7 @@ function readingsTable(key: WindowKey, series: Series): string {
   const rows: string[] = [];
   series.runs.forEach((r, i) => {
     const prev = series.runs[i - 1];
-    const broken = prev !== undefined && r.gap && r.from - prev.to >= shownGapMs(key);
+    const broken = prev !== undefined && brokenBetween(key, prev, r);
     if (broken) rows.push(`<tr class="gap"><td colspan="2">No readings ${esc(when(prev.to, key))}–${esc(when(r.from, key))}</td></tr>`);
     if (!prev || broken || r.pct !== prev.pct) rows.push(`<tr><td>${esc(when(r.from, key))}</td><td>${pct(r.pct)}</td></tr>`);
   });
@@ -217,17 +229,35 @@ const LEGEND =
   `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` +
   `</div>`;
 
-function section(key: WindowKey, series: Series | undefined, reset: number | undefined, now: number): string {
-  const title = `<h2>${TITLES[key]}</h2>`;
+/** One window's part of the page. `reset` is the last reading's (NaN when it gave none), for a window with no readings kept. */
+function section(key: WindowKey, series: Series | undefined, reset: number, now: number): string {
+  const title = `<h2>${WINDOW_TITLE[key]}</h2>`;
   const resetsAt = series?.resetsAt ?? reset;
-  if (resetsAt === undefined || resetsAt <= now) return `${title}<p class="empty">No window running: it starts with the next use of Claude.</p>`;
-  const resets = `Resets ${esc(resetClock(new Date(resetsAt).toISOString(), now))}, in ${duration(resetsAt - now)}.`;
+  if (!(resetsAt > now)) return `${title}<p class="empty">No window running: it starts with the next use of Claude.</p>`;
+  const resets = `Resets ${esc(dayClock(resetsAt, now))}, in ${duration(resetsAt - now)}.`;
   const shown = series ?? { resetsAt, runs: [] };
   return (
     `${title}<p class="sub">${esc(summary(key, shown))} ${resets}</p>` +
     chartSvg(key, shown, now) +
     (series ? readingsTable(key, series) : "")
   );
+}
+
+/**
+ * Why a state has no charts to draw, in the page's words, or `undefined` when it has: a login the readings are kept for
+ * (`State.login`), which is how they are looked up in the shared file.
+ */
+export function chartMessage(state: State): string | undefined {
+  switch (state.status) {
+    case "loading":
+      return "Reading the usage…";
+    case "noCreds":
+      return "No Claude Code login found. Sign in to Claude Code and the charts start with the next check.";
+    case "expired":
+      return "The Claude Code login has expired: the charts come back with the next reading.";
+    default:
+      return state.login ? undefined : "No reading yet for this login: the charts start with the next check.";
+  }
 }
 
 /** The whole page: both charts, or `message` when there is nothing to draw. No script; one style block, by nonce. */
@@ -239,14 +269,10 @@ export function chartPage(input: ChartPageInput): string {
   if (input.message) {
     body = `<p class="empty">${esc(input.message)}</p>`;
   } else {
-    const resetOf = (iso: string | null | undefined) => {
-      const t = Date.parse(iso ?? "");
-      return Number.isNaN(t) ? undefined : t;
-    };
     body =
       LEGEND +
-      section("fiveHour", history.fiveHour, resetOf(input.snapshot?.fiveHourReset), now) +
-      section("sevenDay", history.sevenDay, resetOf(input.snapshot?.sevenDayReset), now) +
+      section("fiveHour", history.fiveHour, resetMs(input.snapshot?.fiveHourReset), now) +
+      section("sevenDay", history.sevenDay, resetMs(input.snapshot?.sevenDayReset), now) +
       `<p class="note">Drawn from the checks the status bar already makes, while a VS Code window is focused: this page never ` +
       `asks for a reading. A window's line is cleared when it resets.` +
       (input.snapshot ? ` Last checked ${clockTime(input.snapshot.checkedAt)}.` : "") +

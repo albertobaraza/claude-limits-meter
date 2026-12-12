@@ -2,6 +2,7 @@
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
 import { bar, clockTime, pct, resetClock, timeLeft } from "./format";
+import type { WindowKey } from "./history";
 import type { Snapshot, State } from "./state";
 
 export const SETTINGS = "claudeLimitsMeter";
@@ -23,6 +24,9 @@ export const USAGE_PAGE_URL = "https://claude.ai/settings/usage";
  */
 export const SESSION_ICON = "$(watch)";
 export const WEEK_ICON = "$(calendar)";
+
+/** What the two windows are called where there is room for it: the click menu's rows and the charts' headings. */
+export const WINDOW_TITLE: Record<WindowKey, string> = { fiveHour: "Session (5h)", sevenDay: "Weekly (7d)" };
 
 export interface StatusView {
   /** Status-bar text; may contain $(codicon) markers. */
@@ -265,8 +269,8 @@ export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
   const s = state.snapshot;
   if (s) {
     for (const w of [
-      { label: `${SESSION_ICON} Session (5h)`, pct: s.fiveHour, reset: s.fiveHourReset },
-      { label: `${WEEK_ICON} Weekly (7d)`, pct: s.sevenDay, reset: s.sevenDayReset },
+      { label: `${SESSION_ICON} ${WINDOW_TITLE.fiveHour}`, pct: s.fiveHour, reset: s.fiveHourReset },
+      { label: `${WEEK_ICON} ${WINDOW_TITLE.sevenDay}`, pct: s.sevenDay, reset: s.sevenDayReset },
     ]) {
       const { left, at } = resetBoth(w.reset, now);
       entries.push({

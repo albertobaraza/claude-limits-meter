@@ -3,13 +3,14 @@
 // extension runs. Kept in the shared file (see shared.ts) next to the last reading, so every window draws the same chart.
 // Only readings already taken are recorded: nothing here ever asks for one. Free of any `vscode` import.
 
+import { resetMs } from "./format";
 import type { Snapshot } from "./state";
 import { isNumber, isObject } from "./util";
 
 /** The two limit windows, by the name `Snapshot` gives their usage. */
 export type WindowKey = "fiveHour" | "sevenDay";
 
-export const WINDOWS: readonly WindowKey[] = ["fiveHour", "sevenDay"];
+const WINDOWS: readonly WindowKey[] = ["fiveHour", "sevenDay"];
 
 /** How long each window lasts: it starts this long before the reset Claude reports for it. */
 export const WINDOW_MS: Record<WindowKey, number> = { fiveHour: 5 * 60 * 60_000, sevenDay: 7 * 24 * 60 * 60_000 };
@@ -54,7 +55,7 @@ const RESETS: Record<WindowKey, "fiveHourReset" | "sevenDayReset"> = { fiveHour:
 
 /** The window's reset in a reading, or `undefined` when it has none still to come (no window is running). */
 function resetOf(reading: Snapshot, key: WindowKey): number | undefined {
-  const reset = Date.parse(reading[RESETS[key]] ?? "");
+  const reset = resetMs(reading[RESETS[key]]);
   return Number.isNaN(reset) || reset <= reading.checkedAt ? undefined : reset;
 }
 
@@ -72,6 +73,32 @@ export function addReading(history: History | undefined, reading: Snapshot, gapM
     const kept = history?.[key];
     const same = kept !== undefined && Math.abs(kept.resetsAt - reset) < WINDOW_MS[key] / 2;
     next[key] = { resetsAt: reset, runs: withReading(same ? kept.runs : [], reading.checkedAt, Math.trunc(reading[key]), gapMs) };
+  }
+  return next;
+}
+
+/**
+ * Claude gives a window's reset to the ten minutes, plus a fraction of a second that differs from one answer to the next:
+ * two resets this close are one.
+ */
+const SAME_RESET_MS = 60_000;
+
+/**
+ * What of a history written under another token still belongs to `reading`. Claude Code renews its token every few hours
+ * and the shared record is kept by token, so without this the charts would start over each time, and the week's would
+ * never hold more than a few hours. A token cannot say whether it is the same account's, but the windows can: a series is
+ * carried on only when its window resets at the very time the reading gives and the usage has not gone down since. Another
+ * account's window would have to reset within the same minute, at no lower a usage, to be taken for this one.
+ */
+export function carriedOver(history: History | undefined, reading: Snapshot): History {
+  const next: History = {};
+  for (const key of WINDOWS) {
+    const series = history?.[key];
+    const last = series?.runs[series.runs.length - 1];
+    const reset = resetOf(reading, key);
+    if (!series || !last || reset === undefined) continue;
+    const sameWindow = Math.abs(series.resetsAt - reset) <= SAME_RESET_MS;
+    if (sameWindow && last.pct <= Math.trunc(reading[key]) && last.to <= reading.checkedAt) next[key] = series;
   }
   return next;
 }

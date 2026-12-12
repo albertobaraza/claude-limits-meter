@@ -2,8 +2,9 @@
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
 import { HttpError, SafeError, type ClaudeClient } from "./claude";
-import { addReading, maxGapMs } from "./history";
+import { addReading, carriedOver, maxGapMs } from "./history";
 import { loginId, type SharedRecord, type SharedStore } from "./shared";
+import { isNumber } from "./util";
 
 export interface Snapshot {
   fiveHour: number;
@@ -19,8 +20,10 @@ export interface Snapshot {
  * combination that cannot happen.
  *
  * `snapshot` is the last good reading, kept across failures so the tooltip can still show it. `login` is the fingerprint
- * (`loginId`) of the login the state was read for: set only by a check that ran with `sharing` and got as far as a usable
- * token, so that `adoptShared` can find this login's record without reading the credentials again.
+ * (`loginId`) of the login the state, and with it the reading, was read for: set by a check that ran with `sharing` and got
+ * as far as a usable token, and kept from the state before by one that did not (an expired token, a renewal that failed).
+ * It is how `adoptShared` finds this login's record without reading the credentials again, and how the next check tells
+ * that the reading it was handed is another token's.
  */
 export type State =
   | { status: "loading"; snapshot?: undefined; login?: undefined }
@@ -29,7 +32,7 @@ export type State =
   /** A fresh reading. */
   | { status: "ok"; snapshot: Snapshot; login?: string }
   /** A login whose token expired and has not been renewed. */
-  | { status: "expired"; snapshot?: Snapshot; login?: undefined }
+  | { status: "expired"; snapshot?: Snapshot; login?: string }
   /** Claude answered 429: no request before `retryAt` (epoch ms); `rateLimitStreak` 429s in a row double the wait. */
   | { status: "rateLimited"; snapshot?: Snapshot; retryAt: number; rateLimitStreak: number; login?: string }
   | { status: "error"; error: string; snapshot?: Snapshot; login?: string };
@@ -37,12 +40,10 @@ export type State =
 export type Status = State["status"];
 
 /** The states a check can tag with the login it is for (see `State`). */
-type TaggableState = Extract<State, { status: "ok" | "rateLimited" | "error" }>;
+type TaggableState = Extract<State, { status: "ok" | "expired" | "rateLimited" | "error" }>;
 
 export const INITIAL_STATE: State = { status: "loading" };
 
-/** Two manual refreshes closer than this reuse the reading we have instead of asking the API again. */
-export const MIN_REFRESH_GAP_MS = 10_000;
 /** The wait after a first 429 with no Retry-After; it doubles on every further one, up to the maximum. */
 export const DEFAULT_BACKOFF_MS = 2 * 60_000;
 export const MAX_BACKOFF_MS = 30 * 60_000;
@@ -62,7 +63,7 @@ export const MAX_TIMER_MS = 2 ** 31 - 1;
  * after a 429 into nothing, so the extension would ask the API as fast as it answers.
  */
 export function pollIntervalMs(seconds: unknown): number {
-  const n = typeof seconds === "number" && Number.isFinite(seconds) ? seconds : DEFAULT_POLL_SECONDS;
+  const n = isNumber(seconds) ? seconds : DEFAULT_POLL_SECONDS;
   return Math.min(MAX_POLL_SECONDS, Math.max(MIN_POLL_SECONDS, n)) * 1000;
 }
 
@@ -100,18 +101,32 @@ export function nextPollDelay(state: State, intervalMs: number, now = Date.now()
 }
 
 /**
- * How far apart from the last check each kind of asking keeps its own checks, from that check's start. The same gap is how old
+ * How far apart from the last check each kind of asking keeps its own checks, from that check's end. The same gap is how old
  * a reading another window took may be and still be shown instead of asking: whoever asks gets a reading no older than it.
  * The timer, and a window coming back into focus, keep the interval (the setting) and are not listed.
  */
 export const CHECK_GAP_MS = {
-  /** The user clicked Refresh Now: clicking over and over must not hammer the API. */
-  refresh: MIN_REFRESH_GAP_MS,
+  /** The user clicked Refresh Now: clicking over and over must not hammer the API, so a reading this new is shown again. */
+  refresh: 10_000,
   /** A program through the command line (see export.ts) can ask far more often than a person clicks: the timer's pace. */
   request: MIN_POLL_SECONDS * 1000,
 } as const;
 
-/** The earliest time (epoch ms) a check `gapMs` after the last one (started at `lastCheckAt`) may reach the API: never in a wait. */
+/**
+ * How long a window waits before its first check. Windows that start together (a restored session, every extension host
+ * restarting after an update) would each read the shared file before any of them had written a reading, and each ask the
+ * API in the same second. The focused one asks at once; the others give it time to answer, and then find its reading in
+ * the file instead of asking. Spread out, so that with no window focused the first of them does the same for the rest.
+ */
+export function firstCheckDelayMs(focused: boolean, random: () => number = Math.random): number {
+  return focused ? 0 : 1500 + Math.floor(random() * 1500);
+}
+
+/**
+ * The earliest time (epoch ms) a check `gapMs` after the last one (over at `lastCheckAt`) may reach the API: never in a wait.
+ * Counted from the last check's end, which is after its reading was taken: counted from its start, a check allowed a moment
+ * later would find that very reading still new enough to show again, and ask nothing.
+ */
 export function checkAllowedAt(state: State, lastCheckAt: number, gapMs: number): number {
   return Math.max(lastCheckAt + gapMs, retryAt(state));
 }
@@ -153,18 +168,23 @@ export interface Sharing {
   intervalMs: number;
 }
 
-/** A wait read from the shared file is cut to this: a corrupt file must not park the bar for days. */
+/**
+ * The longest wait anybody writes to the shared file: an hour is the most a Retry-After is taken for (`RETRY_AFTER_MAX_MS` in
+ * claude.ts), and the backoff stops at half that. A longer one is a corrupt file, or a clock that was wrong when it was
+ * written, and is not believed at all. Cutting it to an hour would not do: the file stays as it is, so every check would
+ * find the same far-off end and wait another hour, and the bar would never ask again.
+ */
 const MAX_SHARED_WAIT_MS = 60 * 60_000;
 
 /**
- * What a record from the shared file can be trusted for at `at`: the end of a 429 wait that is not over yet (capped, see
- * `MAX_SHARED_WAIT_MS`), and when its reading was taken, unless that is in the future (a clock that went back).
+ * What a record from the shared file can be trusted for at `at`: the end of a 429 wait that is not over yet (and not longer
+ * than `MAX_SHARED_WAIT_MS`), and when its reading was taken, unless that is in the future (a clock that went back).
  */
 function trusted(other: SharedRecord, at: number): { waitUntil?: number; takenAt?: number } {
-  const limit = other.rateLimit;
+  const wait = other.rateLimit ? other.rateLimit.retryAt - at : 0;
   const taken = other.snapshot?.checkedAt;
   return {
-    waitUntil: limit && limit.retryAt > at ? Math.min(limit.retryAt, at + MAX_SHARED_WAIT_MS) : undefined,
+    waitUntil: other.rateLimit && wait > 0 && wait <= MAX_SHARED_WAIT_MS ? other.rateLimit.retryAt : undefined,
     takenAt: taken !== undefined && taken <= at ? taken : undefined,
   };
 }
@@ -186,7 +206,7 @@ function fromOtherWindow(
   const { waitUntil, takenAt } = trusted(other, at);
   if (other.rateLimit) {
     if (waitUntil === undefined) return undefined; // the wait is over: ask again, and a further 429 goes on counting
-    log(`Not asking: another window was rate limited, ${Math.ceil((other.rateLimit.retryAt - at) / 1000)}s of its wait left`);
+    log(`Not asking: another window was rate limited, ${Math.ceil((waitUntil - at) / 1000)}s of its wait left`);
     return { status: "rateLimited", snapshot, retryAt: waitUntil, rateLimitStreak: other.rateLimit.streak };
   }
   if (!other.snapshot || takenAt === undefined || at - takenAt >= reuseWithinMs) return undefined; // none, or too old to reuse
@@ -197,31 +217,60 @@ function fromOtherWindow(
 /**
  * What another window left in the shared file, as the next state of a window that is not checking right now: a 429 wait
  * this one does not know of yet, or a reading newer than the one it shows. `undefined` when there is nothing new, and always
- * for a window with no login to look the record up by (none, expired, or not read yet). This is how a window that is not
- * focused, and so does not check, keeps showing what the others found out; it never asks the API.
+ * for a window with no login to look the record up by (none, or not read yet) or whose token has expired. This is how a
+ * window that is not focused, and so does not check, keeps showing what the others found out; it never asks the API.
+ *
+ * `login` is the login `other` was read for. It is the state's own unless the token changed since (see `followShared`):
+ * then the reading on screen may be another account's, and is not kept, as in a check.
  */
 export function adoptShared(
   state: State,
   other: SharedRecord,
   at: number,
   log: (message: string) => void = () => {},
+  login = state.login,
 ): State | undefined {
-  const { login } = state;
-  if (!login) return undefined; // loading, no login, expired, or read without sharing
+  if (!login) return undefined; // loading, no login, or read without sharing
+  const sameToken = login === state.login;
+  if (state.status === "expired" && sameToken) return undefined; // whatever was read with it, the token is no good now
+  const shown = sameToken ? state.snapshot : undefined;
 
   const { waitUntil, takenAt } = trusted(other, at);
   if (other.rateLimit) {
     if (waitUntil === undefined) return undefined; // over: this window's own timer asks again
-    const snapshot = newest(state.snapshot, other.snapshot);
-    if (state.status === "rateLimited" && state.retryAt === waitUntil && state.snapshot === snapshot) return undefined; // our own, or known
+    const snapshot = newest(shown, other.snapshot);
+    if (sameToken && state.status === "rateLimited" && state.retryAt === waitUntil && shown === snapshot) return undefined; // our own, or known
     log(`Another window was rate limited, ${Math.ceil((waitUntil - at) / 1000)}s of its wait left`);
     return { status: "rateLimited", login, snapshot, retryAt: waitUntil, rateLimitStreak: other.rateLimit.streak };
   }
 
   if (!other.snapshot || takenAt === undefined) return undefined; // none, or from a clock gone back
-  if (state.snapshot && takenAt <= state.snapshot.checkedAt) return undefined; // not newer than what is on screen
+  if (shown && takenAt <= shown.checkedAt) return undefined; // not newer than what is on screen
   log(`Another window took a newer reading ${Math.round((at - takenAt) / 1000)}s ago`);
   return { status: "ok", login, snapshot: other.snapshot };
+}
+
+/**
+ * `adoptShared`, for a window that was told the shared file changed: it finds the record first. Under the login the state
+ * was read for, usually. When the file holds none for it, the login is looked at again (read, never renewed, and nothing is
+ * asked): Claude Code renews its token every few hours, the window that checks next writes under the new one, and a window
+ * that only follows would otherwise go on showing its last reading until somebody focused it.
+ */
+export async function followShared(
+  client: Pick<ClaudeClient, "peekToken">,
+  state: State,
+  store: SharedStore,
+  now: () => number = Date.now,
+  log: (message: string) => void = () => {},
+): Promise<State | undefined> {
+  if (!state.login) return undefined;
+  const own = await store.read(state.login);
+  if (own) return adoptShared(state, own, now(), log);
+  const token = await client.peekToken();
+  const login = token === undefined ? state.login : loginId(token);
+  if (login === state.login) return undefined;
+  const other = await store.read(login);
+  return other && adoptShared(state, other, now(), log, login);
 }
 
 /**
@@ -241,13 +290,19 @@ export async function check(
   let login: string | undefined;
   /** What the other windows left in the shared file for this login, read before asking. */
   let other: SharedRecord | undefined;
-  /** The state, tagged with the login it is for when the windows share (see `State.login`). */
-  const tagged = (state: TaggableState): State => (sharing && login ? { ...state, login } : state);
+  /**
+   * The state, tagged with the login it is for when the windows share (see `State.login`): this check's, or the one before's
+   * while this check has read no token, since the reading it then carries is still that one's.
+   */
+  const tagged = (state: TaggableState): State => {
+    const of = login ?? prev.login;
+    return sharing && of ? { ...state, login: of } : state;
+  };
   try {
     const result = await client.getToken();
     // The reading belonged to a login that is gone (a logout, or an account that is about to be replaced): not shown any more.
     if (result.kind === "none") return { status: "noCreds" };
-    if (result.kind === "expired") return { status: "expired", snapshot };
+    if (result.kind === "expired") return tagged({ status: "expired", snapshot });
 
     login = loginId(result.token);
     // Another token since the last check: another account, or Claude Code renewed this one, and the fingerprint cannot tell
@@ -271,7 +326,9 @@ export async function check(
       checkedAt: now(),
     };
     if (sharing) {
-      const history = addReading(other?.history, reading, maxGapMs(sharing.intervalMs));
+      // No history under this token: what another one left is carried on where it is plainly these windows (a renewal).
+      const before = other?.history ?? carriedOver(other ? other.carried : await sharing.store.left(), reading);
+      const history = addReading(before, reading, maxGapMs(sharing.intervalMs));
       await sharing.store.write(login, { snapshot: reading, history });
     }
     return tagged({ status: "ok", snapshot: reading });
@@ -279,14 +336,19 @@ export async function check(
     const message = describeError(e);
     log(message);
     // Claude rejected a token that looked valid: same situation as one that is known to have expired.
-    if (e instanceof HttpError && e.status === 401) return { status: "expired", snapshot };
+    if (e instanceof HttpError && e.status === 401) return tagged({ status: "expired", snapshot });
     if (e instanceof HttpError && e.status === 429) {
       // Believe the server's Retry-After; without one (or with a useless one, see parseRetryAfter), back off
       // exponentially so we stop adding to the load.
       streak += 1;
       const wait = e.retryAfterMs ?? Math.min(DEFAULT_BACKOFF_MS * 2 ** (streak - 1), MAX_BACKOFF_MS);
       const until = now() + wait;
-      if (login) await sharing?.store.write(login, { snapshot, rateLimit: { retryAt: until, streak }, history: other?.history });
+      if (login && sharing) {
+        // A history another token left is kept aside until a reading says whose it is (see `carriedOver`).
+        const carried = other?.history ? undefined : other ? other.carried : await sharing.store.left();
+        const record: SharedRecord = { snapshot, rateLimit: { retryAt: until, streak }, history: other?.history };
+        await sharing.store.write(login, carried ? { ...record, carried } : record);
+      }
       return tagged({ status: "rateLimited", snapshot, retryAt: until, rateLimitStreak: streak });
     }
     return tagged({ status: "error", error: message, snapshot });

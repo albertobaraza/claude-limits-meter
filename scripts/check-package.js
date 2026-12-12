@@ -1,38 +1,25 @@
 #!/usr/bin/env node
-// Checks what `vsce package` would put in the .vsix: what the extension needs is there, and nothing
-// else (no sources, tests, CI files, Claude settings, secrets or dependencies) is.
+// Checks what `vsce package` would put in the .vsix: exactly the files the extension needs. Anything else (a source, a
+// test, a CI file, Claude's settings, a report, a secret, a dependency) fails the check, whether or not anybody thought of
+// it: a new file that should ship is added to SHIPPED here.
 //
 //   npm run test:package
 
 const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 
+const ROOT = path.join(__dirname, "..");
+/** Every module in src/, compiled: a new one is checked without anybody adding it here. */
+const COMPILED = fs
+  .readdirSync(path.join(ROOT, "src"))
+  .filter((f) => f.endsWith(".ts"))
+  .map((f) => `out/${f.replace(/\.ts$/, ".js")}`);
 // `vsce ls` prints source names; inside the .vsix it renames README.md, CHANGELOG.md and LICENSE.
-const MUST_HAVE = ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "images/icon.png", "out/extension.js", "out/claude.js", "out/state.js", "out/view.js", "out/shared.js", "out/export.js", "out/cli.js", "out/format.js", "out/util.js", "out/history.js", "out/chart.js"];
-const MUST_NOT_HAVE = [
-  /^src\//,
-  /^test\//,
-  /^scripts\//,
-  /^docs\//,
-  /^\.github\//,
-  /^\.claude\//,
-  /^\.vscode\//,
-  /^\.vscode-test\//,
-  /^node_modules\//,
-  /^\.pre-commit-config\.yaml$/,
-  /^\.env/,
-  /\.map$/,
-  /\.vsix$/,
-  /^tsconfig\.json$/,
-  /^package-lock\.json$/,
-  /^CLAUDE\.md$/,
-  /^CONTRIBUTING\.md$/,
-  /^TODO\.md$/,
-];
-const MAX_BYTES = 200 * 1024;
+const SHIPPED = ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "images/icon.png", ...COMPILED];
 
 function listing() {
-  const vsce = path.join(__dirname, "..", "node_modules", ".bin", process.platform === "win32" ? "vsce.cmd" : "vsce");
+  const vsce = path.join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "vsce.cmd" : "vsce");
   const out = execFileSync(vsce, ["ls", "--no-dependencies"], { encoding: "utf8", shell: process.platform === "win32" });
   return out
     .split(/\r?\n/)
@@ -42,15 +29,13 @@ function listing() {
 
 /** Problems with a list of packaged paths; empty when it is right. */
 function check(files) {
-  const problems = [];
-  const lower = new Set(files.map((f) => f.toLowerCase()));
-  for (const need of MUST_HAVE) {
-    if (!lower.has(need.toLowerCase())) problems.push(`missing from the package: ${need}`);
-  }
-  for (const f of files) {
-    if (MUST_NOT_HAVE.some((re) => re.test(f))) problems.push(`must not be packaged: ${f}`);
-  }
-  return problems;
+  const lower = (names) => new Set(names.map((f) => f.toLowerCase()));
+  const packaged = lower(files);
+  const shipped = lower(SHIPPED);
+  return [
+    ...SHIPPED.filter((f) => !packaged.has(f.toLowerCase())).map((f) => `missing from the package: ${f}`),
+    ...files.filter((f) => !shipped.has(f.toLowerCase())).map((f) => `must not be packaged: ${f}`),
+  ];
 }
 
 if (require.main === module) {
@@ -63,4 +48,4 @@ if (require.main === module) {
   console.log(`package contents ok (${files.length} files):\n  ${files.join("\n  ")}`);
 }
 
-module.exports = { check, MAX_BYTES };
+module.exports = { check };

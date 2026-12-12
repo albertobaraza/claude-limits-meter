@@ -25,7 +25,8 @@ npm test                   # unit tests (node:test, no VS Code needed); also wha
 npm run test:coverage      # the same with the coverage gate CI enforces (90% lines, 85% branches, 80% functions)
 npm run test:package       # what `vsce package` would ship: exactly the files it should, nothing else
 xvfb-run -a npm run test:integration   # loads the extension in a real VS Code against a fake Claude API (drop xvfb-run
-                                       # off Linux); VSCODE_VERSION=1.125.0 for the oldest supported version
+                                       # off Linux); VSCODE_VERSION=1.125.0 for the oldest supported version. Both this
+                                       # and test:ui remove older VS Code downloads from .vscode-test (pruneDownloads)
 xvfb-run -a -s "-screen 0 1280x800x24" npm run test:ui   # installs the packaged .vsix and drives the real window
                                                          # (Playwright); screenshots in .vscode-test/screenshots
 npm run test:integration:docker        # both of the above in a clean Linux container (no mounts, so no login to see)
@@ -46,28 +47,34 @@ Eleven modules in `src/`, ten of them with no `vscode` import so plain node test
 
 - **`claude.ts`**: where the login is read from (macOS Keychain, then `~/.claude/.credentials.json`; the file only on
   Linux, Windows, WSL and remote hosts), the opt-in token renewal, the usage request, and finding Claude Code's OAuth
-  client id (`clientIdLookup`, which reads Claude Code's bundle again only when its installed folders change). `ClaudeClient` takes every environment-dependent thing (paths, URLs, platform, `exec`,
+  client id (`clientIdLookup`, which reads Claude Code's bundle again only when its installed folders change).
+  `peekToken()` reads the login and nothing more (no renewal, no request). `ClaudeClient` takes every environment-dependent thing (paths, URLs, platform, `exec`,
   clock) as an option, which is how the tests run it against a mock server and a stubbed `security` command.
 - **`state.ts`**: the `State`, a union by `status` (`loading | ok | noCreds | expired | rateLimited | error`, each with only
-  the fields it needs, the last good reading among them), `CHECK_GAP_MS`/`checkAllowedAt` (how soon a click or a program may
-  check again), and
+  the fields it needs, the last good reading among them, and the `login` that reading is for), `CHECK_GAP_MS`/`checkAllowedAt`
+  (how soon a click or a program may check again, counted from the last check's end), `firstCheckDelayMs` (windows that
+  start together do not all ask at once), and
   `check()`, which turns one request into the next state and never throws. With a `Sharing` it first asks the store what
   the other windows found (a wait they are in, a reading they just took) and tells it what this request found.
-  `adoptShared()` is the same without a request: what a window shows after another one wrote the file.
+  `adoptShared()` is the same without a request: what a window shows after another one wrote the file, and
+  `followShared()` finds the record for it, under the renewed token if the login was renewed meanwhile.
 - **`shared.ts`**: what the windows of one machine tell each other: a `SharedStore` (a JSON file in the extension's
   storage folder, replaced whole by write-then-rename) holding the last reading, the charts' history and the end of a 429 wait, keyed by
-  `loginId` (a truncated SHA-256 of the access token), and `watchSharedFile()`, which tells a window the file changed so
+  `loginId` (a truncated SHA-256 of the access token), and `watchFile()`, which tells a window the file changed so
   that even an unfocused one shows the newest reading. Best effort: a failure reads as "nothing known".
 - **`history.ts`**: what the usage charts draw: the readings of the current 5-hour and 7-day windows as runs (a new one
   only when the percentage changes or after a silence longer than `maxGapMs`), dropped as soon as Claude reports a new
   window, so it is bounded. `check()` adds the reading it takes to the shared record; nothing here ever asks for one.
+  `carriedOver()` is what a renewed token keeps of the history the token before left.
 - **`chart.ts`**: that history as a page of SVG line charts (`chartPage`), each against the dashed steady pace from 0% to
-  100% across the window. No script; a Content-Security-Policy that allows only its one style block, by nonce.
+  100% across the window, or the sentence that says why there is none (`chartMessage`). No script; a Content-Security-Policy that allows only its one style block, by nonce.
 - **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings.
-- **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `resetClock`, `duration`, `span`, `timeLeft`), shared by
-  `view.ts` and `cli.ts`.
+- **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `weekday`, `weekdayClock`, `dayClock`,
+  `resetMs`, `resetClock`, `duration`, `span`, `timeLeft`), shared by `view.ts`, `chart.ts`, `history.ts` and `cli.ts`.
+  `resetMs` is the one place a reset Claude reported is parsed.
 - **`util.ts`**: `isObject`/`isNumber` for untrusted JSON and `replaceFile` (write-then-rename under an unguessable
-  temporary name), used by `shared.ts`, `export.ts` and `claude.ts`. Node built-ins only.
+  temporary name, `tmpName`), used by `shared.ts` and `export.ts`; `claude.ts` writes the login back with a rename of its
+  own, under the same `tmpName`. Node built-ins only.
 - **`export.ts`**: what other programs on the machine may read and ask for, when the user switched on `commandLine`
   (off by default, user-only): `stateDir()` (the platform's state folder, not VS Code's storage) and `UsageExport`, the
   three files in it: `usage.json` (the reading alone, written after every check, removed with no login), `refresh-request`
@@ -92,12 +99,15 @@ the UI side.
 - **The login is re-read on every check**, so a token Claude Code renewed meanwhile is picked up with no action here.
 - **The shared file holds no token**, only readings, a wait and `loginId` (a one-way fingerprint). A record is used only
   for the login it was written for, and a bad file is read as empty. Keep it that way: it is not a place for credentials.
+  The one thing that crosses a change of token is the charts' history, and only through `carriedOver`: a window's series
+  is kept when that window resets at the very time the new token's reading gives and its usage has not gone down, which is
+  how a renewal is told from another account. The reading on the status bar never crosses.
 - **The charts never cause a request.** They draw only the readings the existing checks took (the timer while a window is
   focused, Refresh Now, a program's request), so a stretch nobody checked is a gap, drawn as one (dotted) once it is long enough to see: 2% of the window. Opening, showing or
   redrawing the charts reads the shared file and nothing else, and there is no setting that checks while unfocused.
 - **The command line never touches a login.** `export.ts` and `cli.ts` do not import `claude.ts`, only `format.ts` and
   `util.ts` (a unit test reads their `require`s), the usage file has no `loginId`, and the only thing a program can make the extension do is one ordinary
-  check, a minute after the last one at the earliest (`requestAllowedAt`) and never during a 429 wait. `commandLine` is
+  check, a minute after the last one at the earliest (`checkAllowedAt` with `CHECK_GAP_MS.request`) and never during a 429 wait. `commandLine` is
   read from User settings only, like renewal: it makes the extension write outside its storage folder.
 - **No runtime dependencies.** `devDependencies` only. A new runtime dependency needs a reason in the PR.
 - **The only hosts contacted** are `api.anthropic.com` (usage) and, when renewal is on, `console.anthropic.com`. No

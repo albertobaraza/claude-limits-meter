@@ -4,6 +4,28 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.2] - 2026-12-13
+
+### Changed
+
+- The charts' time axis now marks where a window starts or ends when that is far from the nearest mark, with its time. A session that resets at 23:50 ends with `23:50` instead of stopping at `23:00`; the week gets the same when an end is most of a day from midnight, for example `Mon 18:00`.
+- The bars in the click menu are drawn as segments, `▰▰▰▰▱▱▱▱▱▱`, instead of blocks and shades, which looked grainy in the menu's font.
+- When several VS Code windows start together, only one of them asks Claude for your usage. The others wait a moment and show its reading, instead of all asking in the same second.
+- A usage charts tab that is hidden behind another tab is no longer redrawn every minute; it is drawn when you come back to it.
+- On macOS, when the Keychain holds no Claude Code login, each check starts one `security` process instead of two.
+
+### Fixed
+
+- The usage charts started over every time Claude Code renewed its login, which it does every few hours, so the weekly chart never showed more than the last few hours. A window's line now carries on across a renewal.
+- A VS Code window that was not focused kept showing its old reading after Claude Code renewed its login, until you clicked into it. It now follows your other windows again.
+- When a login expired and you then signed in to another Claude account, the previous account's usage could appear under the new one, and be shared with your other windows, until the first successful check.
+- Refresh Now, and coming back to a window, sometimes did nothing: the extension took its own last reading for a fresh one. Refresh Now also no longer says to wait while a check is already running.
+- `claude-limits --fresh` could wait its whole time and give up when the request arrived a little too soon after the last check. The window now answers it as soon as it may.
+- Switching `claudeLimitsMeter.commandLine` off while VS Code was closed left its folder and the `claude-limits` command behind, with an old reading. They are removed the next time VS Code starts.
+- A damaged file shared by your windows, or one written while the clock was wrong, could leave the status bar rate limited without ever asking again, or the usage charts tab blank.
+- The extension failed to start in a container whose user has no name on the system.
+- The line above a chart said `1 points over the steady pace`.
+
 ## [0.11.1] - 2026-12-12
 
 ### Changed

@@ -3,7 +3,7 @@
 //   npm run test:integration                       latest stable VS Code
 //   VSCODE_VERSION=1.125.0 npm run test:integration the oldest version package.json promises
 //
-// VS Code is downloaded into .vscode-test/ the first time. On Linux without a display, wrap the
+// VS Code is downloaded into .vscode-test/ the first time, and older downloads are removed (see pruneDownloads). On Linux without a display, wrap the
 // command in `xvfb-run -a`. The profile, the extensions folder and HOME are throwaway, so the run
 // never touches your settings or your Claude login, and the suite writes a fake login into that HOME.
 // The only network is a fake of the Claude API on the loopback (fake-api.js): the extension is pointed at
@@ -12,10 +12,12 @@
 const path = require("node:path");
 const { runTests } = require("@vscode/test-electron");
 const { TEST_ENV } = require("../../out/claude.js");
-const { homeEnv, launchArgs, makeScratch, scrubProcessEnv } = require("./common");
+const { homeEnv, launchArgs, makeScratch, pruneDownloads, scrubProcessEnv } = require("./common");
 const { startFakeApi } = require("./fake-api");
 
 async function main() {
+  // Read before the scrub below, which takes every VSCODE_* variable out of the environment, this one included.
+  const version = process.env.VSCODE_VERSION || "stable";
   // Set by VS Code's own terminals (and anything launched from them): ELECTRON_RUN_AS_NODE would make the VS Code
   // started below behave as plain Node and try to run the workspace path as a script, and the VSCODE_* ones tie it to the
   // VS Code of that terminal.
@@ -27,7 +29,7 @@ async function main() {
 
   try {
     await runTests({
-      version: process.env.VSCODE_VERSION || "stable",
+      version,
       extensionDevelopmentPath: root,
       extensionTestsPath: path.join(__dirname, "suite.js"),
       extensionTestsEnv: {
@@ -41,6 +43,7 @@ async function main() {
   } finally {
     await api.close();
     scratch.dispose();
+    for (const name of pruneDownloads(undefined, [version])) console.log(`removed an old VS Code download: .vscode-test/${name}`);
   }
 }
 

@@ -4,16 +4,18 @@
 import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { chartPage } from "./chart";
+import { chartMessage, chartPage } from "./chart";
 import { CREDS_PATH, ClaudeClient, SafeError, clientIdLookup, defaultOptions, testOverrides } from "./claude";
 import { UsageExport, stateDir } from "./export";
 import { FileSharedStore, watchFile } from "./shared";
 import {
   CHECK_GAP_MS,
   INITIAL_STATE,
-  adoptShared,
+  MAX_TIMER_MS,
   check,
   checkAllowedAt,
+  firstCheckDelayMs,
+  followShared,
   nextPollDelay,
   pollIntervalMs,
   retryAt,
@@ -117,7 +119,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   // write outside its own storage folder and take requests from whatever runs as the user, so, like renewal, it is the user's
   // alone to switch on: a workspace's value is ignored.
   const exported = new UsageExport(stateDir());
-  let commandLineOn = false;
+  /** `undefined` until the setting has been followed once: what an earlier run left is not known to be right. */
+  let commandLineOn: boolean | undefined;
   let stopWatchingRequests: (() => void) | undefined;
 
   const client = new ClaudeClient({
@@ -167,20 +170,11 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
    * new nonce for its style block.
    */
   async function drawCharts() {
-    if (!charts || disposed) return;
+    if (!charts?.visible || disposed) return; // a hidden tab is drawn when it is shown again
     const now = Date.now();
-    const message =
-      state.status === "noCreds"
-        ? "No Claude Code login found. Sign in to Claude Code and the charts start with the next check."
-        : state.status === "loading"
-          ? "Reading the usage…"
-          : state.status === "expired"
-            ? "The Claude Code login has expired: the charts come back with the next reading."
-            : !state.login
-              ? "No reading yet for this login: the charts start with the next check."
-              : undefined;
-    const record = state.login && !message ? await shared.read(state.login) : undefined;
-    if (!charts || disposed) return;
+    const message = chartMessage(state);
+    const record = state.login ? await shared.read(state.login) : undefined;
+    if (!charts?.visible || disposed) return;
     const key = JSON.stringify({ message, history: record?.history, snapshot: state.snapshot, minute: Math.floor(now / 60_000) });
     if (key === shownCharts) return;
     shownCharts = key;
@@ -202,6 +196,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       enableScripts: false,
       localResourceRoots: [],
     });
+    charts.onDidChangeViewState(() => void drawCharts());
     charts.onDidDispose(() => {
       charts = undefined;
       shownCharts = "";
@@ -215,14 +210,17 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   /**
    * One check, for somebody who wants a reading no older than `gapMs`: one another window took within it is shown instead of
    * asking again. The interval for the timer; less when the user or a program asked for a fresher one. Joins a check in flight
-   * that is as strict, and follows one that is not, since that one may settle for an older reading.
+   * that is as strict, and follows one that is not, since that one may settle for an older reading. `afterMs` holds the
+   * check back first (see `firstCheckDelayMs`).
    */
-  function poll(gapMs = intervalMs()): Promise<void> {
+  function poll(gapMs = intervalMs(), afterMs = 0): Promise<void> {
     if (inFlight) return gapMs < inFlightGapMs ? inFlight.then(() => poll(gapMs)) : inFlight;
     inFlightGapMs = gapMs;
     inFlight = (async () => {
-      lastPollAt = Date.now();
+      if (afterMs > 0) await new Promise((resolve) => setTimeout(resolve, afterMs));
+      if (disposed) return;
       state = await check(client, state, logLine, Date.now, { store: shared, reuseWithinMs: gapMs, intervalMs: intervalMs() });
+      lastPollAt = Date.now(); // the end, not the start: see `checkAllowedAt`
       if (disposed) return;
       render();
       if (commandLineOn) await exported.publish(state);
@@ -240,12 +238,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
    * is not focused (and so does not check) in step with the others. A check in flight reads the file itself and decides.
    */
   async function followOtherWindows() {
-    if (disposed || inFlight || !state.login) return;
-    const record = await shared.read(state.login);
-    if (!record || disposed || inFlight) return;
+    if (disposed || inFlight) return;
     const before = state;
-    const next = adoptShared(before, record, Date.now(), logLine);
-    if (!next) return;
+    const next = await followShared(client, before, shared, Date.now, logLine);
+    if (!next || disposed || inFlight || state !== before) return;
     state = next;
     render();
     if (retryAt(next) !== retryAt(before)) schedule(); // a wait begins or ends: the timer has to know
@@ -277,17 +273,24 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   }
 
   // ── the command line ──
+  /** Looks again at a request this window left because it came too soon after its last check (see `answerRequest`). */
+  let requestRetry: NodeJS.Timeout | undefined;
   /**
    * A program left a request for a fresh reading (see cli.ts). Every window sees it, the one that takes it answers, and
    * focus does not matter: the program asking is usually at work while nobody looks at VS Code. What comes of the check
    * is written to the usage file by `poll`, which is where the program is looking.
    */
   async function answerRequest() {
+    clearTimeout(requestRetry);
     if (disposed || !commandLineOn) return;
     // Decided before taking the request: one this window may not answer stays there for another window that may.
     const waitMs = waitBefore(CHECK_GAP_MS.request);
     if (waitMs > 0 && !inFlight) {
+      if (!(await exported.pending())) return; // nothing was asked: an event for a request another window took
       logLine(`Command-line request left for another window: this one may ask again in ${Math.ceil(waitMs / 1000)}s`);
+      // If no other window takes it, this one does once it may: the program may well still be waiting, and nothing else
+      // would tell this window to look again (the file does not change). A request that is gone by then takes nothing.
+      requestRetry = setTimeout(() => void answerRequest(), Math.min(waitMs, MAX_TIMER_MS));
       return;
     }
     if (!(await exported.claimRequest())) return;
@@ -305,10 +308,15 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   async function followCommandLineSetting() {
     const on = userFlag("commandLine");
     if (on === commandLineOn || disposed) return;
+    const first = commandLineOn === undefined;
     commandLineOn = on;
     if (!on) {
       stopWatchingRequests?.();
       stopWatchingRequests = undefined;
+      clearTimeout(requestRetry);
+      // At the start there is a folder only if the setting was switched off while VS Code was closed: an earlier run's, with
+      // a reading nobody keeps up to date and a launcher that still runs.
+      if (first && !(await exported.present())) return;
       await exported.remove();
       logLine(`Command line switched off: ${exported.dir} removed`);
       return;
@@ -370,6 +378,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       dispose: () => {
         disposed = true;
         clearTimeout(timer);
+        clearTimeout(requestRetry);
         clearInterval(clock);
         stopWatching();
         stopWatchingRequests?.();
@@ -403,7 +412,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   render();
   item.show();
-  void poll().then(schedule);
+  void poll(intervalMs(), firstCheckDelayMs(vscode.window.state.focused)).then(schedule);
   void applyCommandLine();
 
   if (!dev) return undefined;
