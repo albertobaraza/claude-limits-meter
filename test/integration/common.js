@@ -101,4 +101,30 @@ function assertThrowaway(home) {
   }
 }
 
-module.exports = { ENV, cleanEnv, scrubProcessEnv, makeScratch, homeEnv, launchArgs, writeLogin, removeLogin, readLogin };
+/** The oldest VS Code package.json promises to run in ("^1.125.0"), which CI and VSCODE_VERSION test against. */
+const OLDEST_VSCODE = require("../../package.json").engines.vscode.replace(/^[^\d]*/, "");
+
+/**
+ * Removes the VS Code downloads no run uses any more. Each release a test meets leaves a folder of about a gigabyte in
+ * .vscode-test/ ("vscode-linux-x64-1.150.0"), and nothing else ever removes one. Kept: the newest, the oldest supported
+ * version, and the one VSCODE_VERSION asks for. Returns the names it removed.
+ */
+function pruneDownloads(dir = path.resolve(__dirname, "..", "..", ".vscode-test"), keep = [OLDEST_VSCODE, process.env.VSCODE_VERSION]) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return []; // nothing downloaded yet
+  }
+  const number = (version) => version.split(".").reduce((n, part) => n * 1000 + Number(part), 0);
+  const found = names
+    .map((name) => ({ name, version: /^vscode-.+-(\d+\.\d+\.\d+)$/.exec(name)?.[1] }))
+    .filter((d) => d.version)
+    .sort((a, b) => number(a.version) - number(b.version));
+  const kept = new Set([...keep, found[found.length - 1]?.version]);
+  const stale = found.filter((d) => !kept.has(d.version)).map((d) => d.name);
+  for (const name of stale) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  return stale;
+}
+
+module.exports = { ENV, cleanEnv, scrubProcessEnv, makeScratch, homeEnv, launchArgs, writeLogin, removeLogin, readLogin, pruneDownloads };

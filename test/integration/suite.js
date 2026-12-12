@@ -42,11 +42,17 @@ const inHours = (h) => new Date(Date.now() + h * 3_600_000).toISOString();
 const reading = (fiveHour, sevenDay) =>
   usageBody({ fiveHour, sevenDay, fiveHourResets: inHours(2), sevenDayResets: inHours(72) });
 
-/** Waits for the item to show `text`: what arrives with no check of ours, because another window wrote the shared file. */
+/**
+ * Waits for the item to show `text` (a string, or a pattern its text matches): what arrives with no check of ours, because
+ * another window wrote the shared file or a setting changed.
+ */
 async function itemShows(text, within = 10_000) {
+  const shows = () => (text instanceof RegExp ? text.test(api.statusBar().text) : api.statusBar().text === text);
   const end = Date.now() + within;
-  while (api.statusBar().text !== text && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(api.statusBar().text, text, `the item should have come to show it within ${within} ms`);
+  while (!shows() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  const message = `the item should have come to show it within ${within} ms`;
+  if (text instanceof RegExp) assert.match(api.statusBar().text, text, message);
+  else assert.equal(api.statusBar().text, text, message);
 }
 
 /** Runs a check on the extension and returns what its status-bar item shows. */
@@ -66,6 +72,16 @@ async function eventually(what, ok, within = 10_000) {
   const end = Date.now() + within;
   while (!(await ok()) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
   assert.ok(await ok(), `${what}: not within ${within} ms`);
+}
+
+/**
+ * Another window of this machine, played by writing the file the windows share (src/shared.ts) under the login this one
+ * has: what it would have left there after a check of its own.
+ */
+function otherWindow() {
+  const store = new FileSharedStore(api.sharedFile);
+  const login = loginId(readLogin(home()).accessToken);
+  return { write: (record) => store.write(login, record), read: () => store.read(login) };
 }
 
 /** The folder a program reads (src/export.ts), as a program would use it. It is inside the throwaway home (see homeEnv). */
@@ -217,42 +233,34 @@ const checks = {
   async "showWeekly adds the week to the bar text as soon as it is switched on, and removes it when off"() {
     const cfg = vscode.workspace.getConfiguration("claudeLimitsMeter");
     // The item is re-rendered by the settings-change event, which may land just after update() resolves.
-    const barText = async (expected) => {
-      for (let i = 0; i < 40 && api.statusBar().text !== expected; i++) await new Promise((r) => setTimeout(r, 50));
-      return api.statusBar().text;
-    };
     try {
       await cfg.update("showWeekly", true, vscode.ConfigurationTarget.Workspace);
-      assert.equal(await barText("$(watch) 55% · $(calendar) 20% DEV"), "$(watch) 55% · $(calendar) 20% DEV");
+      await itemShows("$(watch) 55% · $(calendar) 20% DEV");
     } finally {
       await cfg.update("showWeekly", undefined, vscode.ConfigurationTarget.Workspace);
     }
-    assert.equal(await barText("$(sparkle) 55% DEV"), "$(sparkle) 55% DEV");
+    await itemShows("$(sparkle) 55% DEV");
   },
 
   async "showResetTime adds each window's reset time to the bar text, with or without the week, as the time left or the time it resets at, and removes it when off"() {
     const cfg = vscode.workspace.getConfiguration("claudeLimitsMeter");
     // The reading's resets were "in 2h" and "in 72h" when it was taken, so a minute or so less by now.
-    const barMatching = async (pattern) => {
-      for (let i = 0; i < 40 && !pattern.test(api.statusBar().text); i++) await new Promise((r) => setTimeout(r, 50));
-      return api.statusBar().text;
-    };
     try {
       await cfg.update("showResetTime", true, vscode.ConfigurationTarget.Workspace);
-      assert.match(await barMatching(/^\$\(sparkle\) 55% \(1h 5\dm\) DEV$/), /^\$\(sparkle\) 55% \(1h 5\dm\) DEV$/);
+      await itemShows(/^\$\(sparkle\) 55% \(1h 5\dm\) DEV$/);
       await cfg.update("showWeekly", true, vscode.ConfigurationTarget.Workspace);
       const both = /^\$\(watch\) 55% \(1h 5\dm\) · \$\(calendar\) 20% \(2d 23h\) DEV$/;
-      assert.match(await barMatching(both), both);
+      await itemShows(both);
       // The time it resets at instead: today's for the session, or tomorrow's with its weekday, and a weekday for the week.
       await cfg.update("resetTimeFormat", "clockTime", vscode.ConfigurationTarget.Workspace);
       const clocks = /^\$\(watch\) 55% \(((Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?\d\d:\d\d\) · \$\(calendar\) 20% \((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d\) DEV$/;
-      assert.match(await barMatching(clocks), clocks);
+      await itemShows(clocks);
     } finally {
       await cfg.update("resetTimeFormat", undefined, vscode.ConfigurationTarget.Workspace);
       await cfg.update("showResetTime", undefined, vscode.ConfigurationTarget.Workspace);
       await cfg.update("showWeekly", undefined, vscode.ConfigurationTarget.Workspace);
     }
-    assert.equal(await barMatching(/^\$\(sparkle\) 55% DEV$/), "$(sparkle) 55% DEV");
+    await itemShows("$(sparkle) 55% DEV");
   },
 
   // ── an expired login, renewed only when the user opted in ──
@@ -326,9 +334,7 @@ const checks = {
     assert.equal(api.statusBar().text, "$(sparkle) 61% DEV");
 
     // Play the other window: it has just been told to wait two minutes by the API.
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    const login = loginId(readLogin(home()).accessToken);
-    await otherWindow.write(login, { rateLimit: { retryAt: Date.now() + 120_000, streak: 1 } });
+    await otherWindow().write({ rateLimit: { retryAt: Date.now() + 120_000, streak: 1 } });
 
     await forgetRequests();
     await api.checkNow({ keepShared: true });
@@ -343,9 +349,7 @@ const checks = {
   },
 
   async "a reading another window has just taken is shown without asking the API"() {
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    const login = loginId(readLogin(home()).accessToken);
-    await otherWindow.write(login, {
+    await otherWindow().write({
       snapshot: { fiveHour: 77, sevenDay: 33, fiveHourReset: inHours(1), sevenDayReset: inHours(48), checkedAt: Date.now() },
     });
     await forgetRequests();
@@ -358,20 +362,18 @@ const checks = {
   },
 
   async "a reading that is old by now is not reused: the API is asked, and the answer is told to the other windows"() {
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    const login = loginId(readLogin(home()).accessToken);
-    await otherWindow.write(login, { snapshot: { fiveHour: 77, sevenDay: 33, checkedAt: Date.now() - 10 * 60_000 } });
+    await otherWindow().write({ snapshot: { fiveHour: 77, sevenDay: 33, checkedAt: Date.now() - 10 * 60_000 } });
     await answer(200, { body: reading(80, 40) });
     await forgetRequests();
     await api.checkNow({ keepShared: true });
     assert.equal((await requests()).length, 1);
     assert.equal(api.statusBar().text, "$(sparkle) 80% DEV");
-    assert.equal((await otherWindow.read(login)).snapshot.fiveHour, 80, "the file now holds this window's reading");
+    assert.equal((await otherWindow().read()).snapshot.fiveHour, 80, "the file now holds this window's reading");
   },
 
   async "a login that is not this one is not believed: another account's 429 does not stop this one"() {
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    await otherWindow.write(loginId("another-accounts-token"), { rateLimit: { retryAt: Date.now() + 600_000, streak: 5 } });
+    const store = new FileSharedStore(api.sharedFile);
+    await store.write(loginId("another-accounts-token"), { rateLimit: { retryAt: Date.now() + 600_000, streak: 5 } });
     await answer(200, { body: reading(10, 5) });
     await forgetRequests();
     await api.checkNow({ keepShared: true });
@@ -403,10 +405,8 @@ const checks = {
     await checked();
     assert.equal(api.statusBar().text, "$(sparkle) 20% DEV");
 
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    const login = loginId(readLogin(home()).accessToken);
     await forgetRequests();
-    await otherWindow.write(login, {
+    await otherWindow().write({
       snapshot: { fiveHour: 88, sevenDay: 44, fiveHourReset: inHours(1), sevenDayReset: inHours(48), checkedAt: Date.now() },
     });
     await itemShows("$(sparkle) 88% DEV");
@@ -416,19 +416,15 @@ const checks = {
   },
 
   async "another window's 429 appears here by itself, with the reading we have"() {
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    const login = loginId(readLogin(home()).accessToken);
     await forgetRequests();
-    await otherWindow.write(login, { rateLimit: { retryAt: Date.now() + 120_000, streak: 1 } });
+    await otherWindow().write({ rateLimit: { retryAt: Date.now() + 120_000, streak: 1 } });
     await itemShows("$(clock) 88% DEV");
     assertIn(api.statusBar().tooltip, "rate limiting", "the tooltip");
     assert.deepEqual(await requests(), [], "nothing is sent");
   },
 
   async "a reading another window takes after its 429 ends the wait here too"() {
-    const otherWindow = new FileSharedStore(api.sharedFile);
-    const login = loginId(readLogin(home()).accessToken);
-    await otherWindow.write(login, { snapshot: { fiveHour: 30, sevenDay: 15, checkedAt: Date.now() } });
+    await otherWindow().write({ snapshot: { fiveHour: 30, sevenDay: 15, checkedAt: Date.now() } });
     await itemShows("$(sparkle) 30% DEV");
     assert.deepEqual(await requests(), []);
   },

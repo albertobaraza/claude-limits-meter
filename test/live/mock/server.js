@@ -12,15 +12,16 @@ const https = require("node:https");
 const path = require("node:path");
 const { FAKE_TOKENS, createFakeApi, listener, send } = require("../../integration/fake-api");
 
-const env = (name, fallback) => process.env[name] || fallback;
-const CERT_DIR = env("MOCK_CERT_DIR", "/mock-certs");
-const HTTPS_PORT = Number(env("MOCK_HTTPS_PORT", "443"));
-const CONTROL_PORT = Number(env("MOCK_CONTROL_PORT", "4010"));
+// Where things are inside the container: the same paths, ports and user as entrypoint.sh and ../compose.yml.
+const CERT_DIR = "/mock-certs";
+const HTTPS_PORT = 443;
+const CONTROL_PORT = 4010;
 /** The `.claude` folder of the VS Code container's user, a volume both containers mount. */
-const CLAUDE_HOME = env("MOCK_CLAUDE_HOME", "/claude");
+const CLAUDE_HOME = "/claude";
 /** The user the VS Code container runs as: it has to own the login to rewrite it when it renews it. */
-const CLAUDE_UID = Number(env("MOCK_CLAUDE_UID", "1000"));
-const VSCODE_URL = env("MOCK_VSCODE_URL", "http://localhost:8788");
+const CLAUDE_UID = 1000;
+/** Where the control page links to: the one thing the host decides (the port it gave VS Code). */
+const VSCODE_URL = process.env.MOCK_VSCODE_URL || "http://localhost:8788";
 
 const stamp = () => new Date().toISOString().slice(11, 19);
 const say = (message) => console.log(`${stamp()} ${message}`);
