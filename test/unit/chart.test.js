@@ -36,7 +36,7 @@ test("the summary says where the window stands against the steady pace and where
   assert.match(summary("sevenDay", { resetsAt: WEEK_RESET, runs: [run(RESET, RESET, 30)] }), /^30% at (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d/);
 });
 
-test("the chart draws the line, the dashed pace, the stretches with no readings and a dotted line across a gap", () => {
+test("the chart draws the line, the dashed pace, a dotted line across a long gap and a strip of when it was checked", () => {
   const svg = chartSvg(
     "fiveHour",
     series(run(START + 10 * MIN, START + 60 * MIN, 20), run(START + 61 * MIN, START + 70 * MIN, 22), run(START + 2 * HOUR, START + 2 * HOUR, 30, true)),
@@ -45,16 +45,38 @@ test("the chart draws the line, the dashed pace, the stretches with no readings 
   assert.match(svg, /^<svg viewBox="0 0 640 200" role="img" aria-label="Session \(5h\): 30% at \d\d:\d\d, steady pace there 40%">/);
   assert.equal(svg.match(/class="pace"/g).length, 1);
   assert.equal(svg.match(/class="usage"/g).length, 1, "one path");
-  assert.equal(svg.match(/d="M[^"]*"/)[0].match(/M/g).length, 2, "broken once, at the gap");
+  assert.equal(svg.match(/class="usage" d="M[^"]*"/)[0].match(/M/g).length, 2, "broken once, at the gap");
   assert.equal(svg.match(/class="across"/g).length, 1, "a dotted line across the gap");
-  assert.equal(svg.match(/class="unknown"/g).length, 2, "before the first reading, and the gap");
-  assert.match(svg, /<title>No readings \d\d:\d\d–\d\d:\d\d: nobody was checking<\/title>/);
+  assert.equal(svg.match(/class="area" d="M[^"]*Z"/)[0].match(/M/g).length, 1, "one area under the whole line, closed");
+  assert.equal(svg.match(/class="track"/g).length, 1);
+  assert.equal(svg.match(/class="checked"/g).length, 2, "the strip has a hole where nobody was checking");
+  assert.match(svg, /<title>Checked \d\d:\d\d–\d\d:\d\d<\/title>/);
+  assert.match(svg, /<title>Checked at \d\d:\d\d<\/title>/);
+  assert.doesNotMatch(svg, /pattern/, "no hatching");
   assert.match(svg, /class="now"/, "now is inside the window");
   assert.equal(svg.match(/class="hit"/g).length, 3, "every run says what was read when hovered");
   assert.match(svg, /<title>20%, \d\d:\d\d–\d\d:\d\d<\/title>/);
   assert.match(svg, /<title>30% at \d\d:\d\d<\/title>/);
   const hours = svg.match(/class="tick"/g).length;
   assert.ok(hours === 5 || hours === 6, `an hour mark every hour of the window: ${hours}`);
+});
+
+test("a short gap is a hole in the strip, but the line goes on unbroken", () => {
+  // 4 minutes with no reading: past maxGapMs(60 s), under 2% of the 5-hour window
+  const svg = chartSvg("fiveHour", series(run(START, START + HOUR, 10), run(START + 64 * MIN, START + 2 * HOUR, 12, true)), START + 2 * HOUR);
+  assert.equal(svg.match(/class="usage" d="M[^"]*"/)[0].match(/M/g).length, 1, "one unbroken line");
+  assert.doesNotMatch(svg, /class="across"/);
+  assert.equal(svg.match(/class="checked"/g).length, 2, "the strip still shows the hole");
+  // the same 4 minutes are nothing in the week, and 4 hours there is a gap
+  const week = (gapMs) => ({ resetsAt: WEEK_RESET, runs: [run(RESET, RESET + HOUR, 10), run(RESET + HOUR + gapMs, RESET + 6 * HOUR, 12, true)] });
+  assert.doesNotMatch(chartSvg("sevenDay", week(4 * MIN), RESET + 6 * HOUR), /class="across"/);
+  assert.match(chartSvg("sevenDay", week(4 * HOUR), RESET + 6 * HOUR), /class="across"/);
+});
+
+test("a chart with no readings draws neither a line nor an area", () => {
+  const svg = chartSvg("fiveHour", series(), START + HOUR);
+  assert.doesNotMatch(svg, /class="(usage|area|checked|dot)"/);
+  assert.match(svg, /class="track"/);
 });
 
 test("a reading over 100% stretches the scale instead of leaving the chart", () => {
@@ -95,6 +117,7 @@ test("the page has both charts, a strict policy, no script, and the one style bl
   assert.match(page, /<h2>Weekly \(7d\)<\/h2>/);
   assert.equal(page.match(/<svg viewBox="0 0 640 200"/g).length, 2);
   assert.match(page, /<details><summary>Readings<\/summary>/, "the numbers as a table, too");
+  assert.match(page, /summary \{ cursor: pointer;/, "the Readings toggle shows a hand, like any link");
   assert.match(page, /this page never asks for a reading/);
   assert.match(page, /Last checked \d\d:\d\d\./);
 });

@@ -1,9 +1,10 @@
 // The usage charts: one line chart for each limit window, drawn as SVG in a page with no script, from the readings
 // history.ts kept. Each chart runs from the window's start to its reset, with a dashed line from 0% to 100% across it: the
-// steady pace that uses the whole limit exactly at the reset. Pure strings, free of any `vscode` import.
+// steady pace that uses the whole limit exactly at the reset, and a thin strip under it for when a window was checking.
+// Pure strings, free of any `vscode` import.
 
 import { clockTime, duration, pct, resetClock } from "./format";
-import { WINDOW_MS, current, type History, type Series, type WindowKey } from "./history";
+import { WINDOW_MS, current, maxGapMs, type History, type Series, type WindowKey } from "./history";
 import type { Snapshot } from "./state";
 import { WARN_PCT } from "./view";
 
@@ -13,13 +14,19 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** The chart's size in SVG units; the page scales it to the width of the editor. */
 const W = 640;
 const H = 200;
-const PAD = { left: 40, right: 16, top: 10, bottom: 24 };
+const PAD = { left: 40, right: 16, top: 10, bottom: 30 };
 const PLOT_W = W - PAD.left - PAD.right;
 const PLOT_H = H - PAD.top - PAD.bottom;
 
 function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+
+/**
+ * The shortest silence the line shows as one, as a share of the window: about 6 minutes of the session, 3 hours of the
+ * week. Usage only grows within a window, so a shorter one hides little; the strip under the chart still shows it.
+ */
+const SHOWN_GAP_SHARE = 0.02;
 
 /** A number for an SVG attribute: a tenth of a unit is finer than a pixel. */
 const n = (x: number) => String(Math.round(x * 10) / 10);
@@ -62,7 +69,7 @@ function ticks(start: number, end: number, key: WindowKey): { at: number; label:
   return out;
 }
 
-/** The line of one window: what it reached, the steady pace, and the stretches nobody was checking. */
+/** The line of one window: what it reached, the steady pace, and when a window was checking. */
 export function chartSvg(key: WindowKey, series: Series, now: number): string {
   const end = series.resetsAt;
   const start = end - WINDOW_MS[key];
@@ -70,52 +77,57 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   const top = Math.max(100, ...runs.map((r) => r.pct));
   const x = (t: number) => PAD.left + (Math.min(Math.max(t, start), end) - start) * (PLOT_W / WINDOW_MS[key]);
   const y = (p: number) => PAD.top + (1 - Math.max(0, p) / top) * PLOT_H;
-  const id = `${key}-hatch`;
+  const base = y(0);
   const parts: string[] = [];
 
-  parts.push(
-    `<defs><pattern id="${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
-      `<line x1="0" y1="0" x2="0" y2="6" class="hatch-line"/></pattern></defs>`,
-  );
   parts.push(`<rect class="warn" x="${n(x(start))}" y="${n(y(top))}" width="${n(PLOT_W)}" height="${n(y(WARN_PCT) - y(top))}"/>`);
   for (const p of [0, 25, 50, 75, 100]) {
     parts.push(`<line class="grid" x1="${n(x(start))}" x2="${n(x(end))}" y1="${n(y(p))}" y2="${n(y(p))}"/>`);
     parts.push(`<text class="axis" x="${n(PAD.left - 6)}" y="${n(y(p) + 4)}" text-anchor="end">${p}%</text>`);
   }
   for (const t of ticks(start, end, key)) {
-    parts.push(`<line class="tick" x1="${n(x(t.at))}" x2="${n(x(t.at))}" y1="${n(y(0))}" y2="${n(y(0) + 4)}"/>`);
+    parts.push(`<line class="tick" x1="${n(x(t.at))}" x2="${n(x(t.at))}" y1="${n(base + 7)}" y2="${n(base + 11)}"/>`);
     parts.push(`<text class="axis" x="${n(x(t.at))}" y="${n(H - 6)}" text-anchor="middle">${esc(t.label)}</text>`);
   }
 
-  // The stretches with no reading: before the first one, and every gap.
-  const unknown: [number, number][] = [];
-  if (runs.length && runs[0].from > start) unknown.push([start, runs[0].from]);
-  runs.forEach((r, i) => i && r.gap && unknown.push([runs[i - 1].to, r.from]));
-  for (const [a, b] of unknown) {
-    const label = `No readings ${when(a, key)}–${when(b, key)}: nobody was checking`;
+  // The strip under the plot: a mark for each stretch read without a break, so a stretch nobody checked is a hole in it.
+  parts.push(`<rect class="track" x="${n(x(start))}" y="${n(base + 3)}" width="${n(PLOT_W)}" height="3"/>`);
+  const checked: [number, number][] = [];
+  runs.forEach((r, i) => (i && !r.gap ? (checked[checked.length - 1][1] = r.to) : checked.push([r.from, r.to])));
+  for (const [a, b] of checked) {
+    const label = a === b ? `Checked at ${when(a, key)}` : `Checked ${when(a, key)}–${when(b, key)}`;
     parts.push(
-      `<rect class="unknown" fill="url(#${id})" x="${n(x(a))}" y="${n(y(top))}" width="${n(x(b) - x(a))}" height="${n(PLOT_H)}">` +
+      `<rect class="checked" x="${n(x(a) - 1)}" y="${n(base + 3)}" width="${n(Math.max(2, x(b) - x(a) + 2))}" height="3">` +
         `<title>${esc(label)}</title></rect>`,
     );
   }
 
-  parts.push(`<line class="pace" x1="${n(x(start))}" y1="${n(y(0))}" x2="${n(x(end))}" y2="${n(y(100))}"/>`);
+  parts.push(`<line class="pace" x1="${n(x(start))}" y1="${n(base)}" x2="${n(x(end))}" y2="${n(y(100))}"/>`);
 
-  // The usage: an unbroken line through the runs read one after another, a dotted one across a gap.
+  // The usage: a soft area under one line through the readings, dotted only across a silence long enough to matter.
+  const shownGap = Math.max(maxGapMs(60_000), WINDOW_MS[key] * SHOWN_GAP_SHARE);
   let path = "";
+  let area = "";
   runs.forEach((r, i) => {
-    if (i && r.gap) {
-      const prev = runs[i - 1];
+    const prev = runs[i - 1];
+    const broken = prev !== undefined && r.gap && r.from - prev.to >= shownGap;
+    if (broken) {
       parts.push(`<line class="across" x1="${n(x(prev.to))}" y1="${n(y(prev.pct))}" x2="${n(x(r.from))}" y2="${n(y(r.pct))}"/>`);
     }
-    path += `${i && !r.gap ? "L" : "M"}${n(x(r.from))} ${n(y(r.pct))}L${n(x(r.to))} ${n(y(r.pct))}`;
+    const seg = `${n(x(r.from))} ${n(y(r.pct))}L${n(x(r.to))} ${n(y(r.pct))}`;
+    path += `${prev && !broken ? "L" : "M"}${seg}`;
+    area += `${prev ? "L" : "M"}${seg}`;
   });
-  if (path) parts.push(`<path class="usage" d="${path}"/>`);
+  const first = runs[0];
+  const last = runs[runs.length - 1];
+  if (first && last) {
+    parts.push(`<path class="area" d="${area}L${n(x(last.to))} ${n(base)}L${n(x(first.from))} ${n(base)}Z"/>`);
+    parts.push(`<path class="usage" d="${path}"/>`);
+  }
 
   if (now > start && now < end) {
-    parts.push(`<line class="now" x1="${n(x(now))}" x2="${n(x(now))}" y1="${n(y(top))}" y2="${n(y(0))}"><title>Now</title></line>`);
+    parts.push(`<line class="now" x1="${n(x(now))}" x2="${n(x(now))}" y1="${n(y(top))}" y2="${n(base)}"><title>Now</title></line>`);
   }
-  const last = runs[runs.length - 1];
   if (last) parts.push(`<circle class="dot" cx="${n(x(last.to))}" cy="${n(y(last.pct))}" r="4"/>`);
 
   // Hover: each run's span, wider than the line, says what was read then (a title needs no script).
@@ -171,7 +183,9 @@ export interface ChartPageInput {
   now: number;
 }
 
+// Claude's own orange for the usage: it reads on light and dark themes alike (3:1 against white and against black).
 const CSS = `
+:root { --usage: #d97757; }
 body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground);
   padding: 0 20px 20px; max-width: 900px; }
 h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 4px; }
@@ -183,19 +197,22 @@ svg { width: 100%; height: auto; display: block; overflow: visible; }
 .axis { font-size: 11px; fill: var(--vscode-descriptionForeground); }
 .grid { stroke: var(--vscode-editorWidget-border, var(--vscode-widget-border, #8884)); stroke-opacity: 0.6; stroke-width: 1; }
 .tick { stroke: var(--vscode-descriptionForeground); stroke-width: 1; }
-.warn { fill: var(--vscode-charts-red); fill-opacity: 0.08; }
-.hatch-line { stroke: var(--vscode-descriptionForeground); stroke-opacity: 0.35; stroke-width: 1.5; }
-.unknown { fill-opacity: 1; }
-.pace { stroke: var(--vscode-descriptionForeground); stroke-width: 1.5; stroke-dasharray: 6 4; fill: none; }
-.usage { stroke: var(--vscode-charts-blue); stroke-width: 2; fill: none; stroke-linejoin: round; stroke-linecap: round; }
-.across { stroke: var(--vscode-charts-blue); stroke-width: 2; stroke-dasharray: 1 4; stroke-linecap: round; }
-.now { stroke: var(--vscode-foreground); stroke-opacity: 0.5; stroke-width: 1; }
-.dot { fill: var(--vscode-charts-blue); stroke: var(--vscode-editor-background); stroke-width: 2; }
+.warn { fill: var(--vscode-charts-red); fill-opacity: 0.05; }
+.pace { stroke: var(--vscode-descriptionForeground); stroke-opacity: 0.7; stroke-width: 1.25; stroke-dasharray: 5 4; fill: none; }
+.area { fill: var(--usage); fill-opacity: 0.14; }
+.usage { stroke: var(--usage); stroke-width: 2.25; fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.across { stroke: var(--usage); stroke-width: 2; stroke-dasharray: 1 4; stroke-linecap: round; }
+.track { fill: var(--vscode-descriptionForeground); fill-opacity: 0.15; }
+.checked { fill: var(--usage); fill-opacity: 0.6; }
+.now { stroke: var(--vscode-foreground); stroke-opacity: 0.4; stroke-width: 1; }
+.dot { fill: var(--usage); stroke: var(--vscode-editor-background); stroke-width: 2; }
 .hit { fill: transparent; }
 .legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 6px 0 0; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
 .legend svg { display: inline-block; width: 24px; height: 10px; vertical-align: middle; margin-right: 4px; }
 .empty { border: 1px dashed var(--vscode-editorWidget-border, #8886); padding: 16px; color: var(--vscode-descriptionForeground); }
 details { margin-top: 6px; }
+summary { cursor: pointer; user-select: none; width: fit-content; color: var(--vscode-textLink-foreground); }
+summary:hover { color: var(--vscode-textLink-activeForeground); }
 table { border-collapse: collapse; margin-top: 4px; }
 td, th { padding: 2px 12px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
 `;
@@ -204,10 +221,10 @@ const LEGEND =
   `<div class="legend">` +
   `<span><svg viewBox="0 0 24 10"><line class="usage" x1="2" y1="5" x2="22" y2="5"/></svg>Used</span>` +
   `<span><svg viewBox="0 0 24 10"><line class="pace" x1="0" y1="5" x2="24" y2="5"/></svg>Steady pace to 100% at the reset</span>` +
-  `<span><svg viewBox="0 0 24 10"><defs><pattern id="legend-hatch" width="6" height="6" patternUnits="userSpaceOnUse" ` +
-  `patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="hatch-line"/></pattern></defs>` +
-  `<rect fill="url(#legend-hatch)" x="0" y="0" width="24" height="10"/><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>` +
-  `No readings: nobody was checking</span>` +
+  `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` +
+  `<span><svg viewBox="0 0 24 10"><rect class="track" x="0" y="3.5" width="24" height="3"/>` +
+  `<rect class="checked" x="0" y="3.5" width="9" height="3"/><rect class="checked" x="15" y="3.5" width="9" height="3"/></svg>` +
+  `When a window was checking</span>` +
   `</div>`;
 
 function section(key: WindowKey, series: Series | undefined, reset: number | undefined, now: number): string {
