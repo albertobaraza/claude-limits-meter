@@ -4,6 +4,13 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] - 2026-12-12
+
+### Changed
+
+- The usage charts are easier to read. The line is drawn in Claude's orange over a soft fill, and the stretches when nobody was checking are no longer hatched across the whole chart: the line turns dotted only across a break long enough to see (about 6 minutes of the session, 3 hours of the week). A vertical line marks the current time only when the last reading is that old; otherwise the dot at the end of the line is now.
+- *Readings* lists one time per row, when each new percentage was first read, with a row for each long stretch without readings, instead of time ranges. Its toggle looks and behaves like a link.
+
 ## [0.11.0] - 2026-12-04
 
 ### Added
