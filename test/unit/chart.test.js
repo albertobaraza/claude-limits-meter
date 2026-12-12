@@ -36,7 +36,7 @@ test("the summary says where the window stands against the steady pace and where
   assert.match(summary("sevenDay", { resetsAt: WEEK_RESET, runs: [run(RESET, RESET, 30)] }), /^30% at (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d/);
 });
 
-test("the chart draws the line, the dashed pace, a dotted line across a long gap and a strip of when it was checked", () => {
+test("the chart draws the line, the dashed pace and a dotted line across a long gap", () => {
   const svg = chartSvg(
     "fiveHour",
     series(run(START + 10 * MIN, START + 60 * MIN, 20), run(START + 61 * MIN, START + 70 * MIN, 22), run(START + 2 * HOUR, START + 2 * HOUR, 30, true)),
@@ -48,12 +48,8 @@ test("the chart draws the line, the dashed pace, a dotted line across a long gap
   assert.equal(svg.match(/class="usage" d="M[^"]*"/)[0].match(/M/g).length, 2, "broken once, at the gap");
   assert.equal(svg.match(/class="across"/g).length, 1, "a dotted line across the gap");
   assert.equal(svg.match(/class="area" d="M[^"]*Z"/)[0].match(/M/g).length, 1, "one area under the whole line, closed");
-  assert.equal(svg.match(/class="track"/g).length, 1);
-  assert.equal(svg.match(/class="checked"/g).length, 2, "the strip has a hole where nobody was checking");
-  assert.match(svg, /<title>Checked \d\d:\d\d–\d\d:\d\d<\/title>/);
-  assert.match(svg, /<title>Checked at \d\d:\d\d<\/title>/);
   assert.doesNotMatch(svg, /pattern/, "no hatching");
-  assert.match(svg, /class="now"/, "now is inside the window");
+  assert.doesNotMatch(svg, /class="now"/, "the last reading is 5 minutes old: the dot is now");
   assert.equal(svg.match(/class="hit"/g).length, 3, "every run says what was read when hovered");
   assert.match(svg, /<title>20%, \d\d:\d\d–\d\d:\d\d<\/title>/);
   assert.match(svg, /<title>30% at \d\d:\d\d<\/title>/);
@@ -61,22 +57,44 @@ test("the chart draws the line, the dashed pace, a dotted line across a long gap
   assert.ok(hours === 5 || hours === 6, `an hour mark every hour of the window: ${hours}`);
 });
 
-test("a short gap is a hole in the strip, but the line goes on unbroken", () => {
+test("a short gap leaves the line unbroken, and what is short depends on the window", () => {
   // 4 minutes with no reading: past maxGapMs(60 s), under 2% of the 5-hour window
   const svg = chartSvg("fiveHour", series(run(START, START + HOUR, 10), run(START + 64 * MIN, START + 2 * HOUR, 12, true)), START + 2 * HOUR);
   assert.equal(svg.match(/class="usage" d="M[^"]*"/)[0].match(/M/g).length, 1, "one unbroken line");
   assert.doesNotMatch(svg, /class="across"/);
-  assert.equal(svg.match(/class="checked"/g).length, 2, "the strip still shows the hole");
   // the same 4 minutes are nothing in the week, and 4 hours there is a gap
   const week = (gapMs) => ({ resetsAt: WEEK_RESET, runs: [run(RESET, RESET + HOUR, 10), run(RESET + HOUR + gapMs, RESET + 6 * HOUR, 12, true)] });
   assert.doesNotMatch(chartSvg("sevenDay", week(4 * MIN), RESET + 6 * HOUR), /class="across"/);
   assert.match(chartSvg("sevenDay", week(4 * HOUR), RESET + 6 * HOUR), /class="across"/);
 });
 
+test("a line marks now when it is well past the last reading, or when there is none", () => {
+  const twoHoursOld = chartSvg("fiveHour", series(run(START, START + HOUR, 10)), START + 3 * HOUR);
+  assert.match(twoHoursOld, /<line class="now"[^>]*><title>Now<\/title><\/line>/);
+  assert.match(chartSvg("fiveHour", series(), START + HOUR), /class="now"/);
+});
+
 test("a chart with no readings draws neither a line nor an area", () => {
   const svg = chartSvg("fiveHour", series(), START + HOUR);
-  assert.doesNotMatch(svg, /class="(usage|area|checked|dot)"/);
-  assert.match(svg, /class="track"/);
+  assert.doesNotMatch(svg, /class="(usage|area|dot)"/);
+  assert.match(svg, /class="pace"/);
+});
+
+test("the readings table has a row each time the usage changed, and one for each long stretch with no readings", () => {
+  const at = (m) => START + m * MIN;
+  const runs = [
+    run(at(0), at(5), 0),
+    run(at(6), at(10), 1),
+    run(at(13), at(20), 1, true), // 3 minutes: too short to show, and the same 1%
+    run(at(21), at(21), 2),
+    run(at(51), at(55), 2, true), // 30 minutes: shown
+  ];
+  const page = chartPage({ nonce: "n", history: { fiveHour: series(...runs) }, now: at(60) });
+  const table = page.match(/<summary>Readings<\/summary><table>.*?<\/table>/)[0];
+  const cells = [...table.matchAll(/<tr( class="gap")?><td[^>]*>([^<]*)<\/td>(?:<td>([^<]*)<\/td>)?<\/tr>/g)].map((m) => (m[1] ? "gap" : m[3]));
+  assert.deepEqual(cells, ["0%", "1%", "2%", "gap", "2%"]);
+  assert.match(table, /<tr><td>\d\d:\d\d<\/td><td>1%<\/td><\/tr>/, "one time, not a range");
+  assert.match(table, /<td colspan="2">No readings \d\d:\d\d–\d\d:\d\d<\/td>/);
 });
 
 test("a reading over 100% stretches the scale instead of leaving the chart", () => {

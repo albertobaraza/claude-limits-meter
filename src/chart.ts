@@ -1,7 +1,6 @@
 // The usage charts: one line chart for each limit window, drawn as SVG in a page with no script, from the readings
 // history.ts kept. Each chart runs from the window's start to its reset, with a dashed line from 0% to 100% across it: the
-// steady pace that uses the whole limit exactly at the reset, and a thin strip under it for when a window was checking.
-// Pure strings, free of any `vscode` import.
+// steady pace that uses the whole limit exactly at the reset. Pure strings, free of any `vscode` import.
 
 import { clockTime, duration, pct, resetClock } from "./format";
 import { WINDOW_MS, current, maxGapMs, type History, type Series, type WindowKey } from "./history";
@@ -14,7 +13,7 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** The chart's size in SVG units; the page scales it to the width of the editor. */
 const W = 640;
 const H = 200;
-const PAD = { left: 40, right: 16, top: 10, bottom: 30 };
+const PAD = { left: 40, right: 16, top: 10, bottom: 24 };
 const PLOT_W = W - PAD.left - PAD.right;
 const PLOT_H = H - PAD.top - PAD.bottom;
 
@@ -24,9 +23,11 @@ function esc(s: string): string {
 
 /**
  * The shortest silence the line shows as one, as a share of the window: about 6 minutes of the session, 3 hours of the
- * week. Usage only grows within a window, so a shorter one hides little; the strip under the chart still shows it.
+ * week. Usage only grows within a window, so a shorter one hides little: the readings on either side bound it.
  */
 const SHOWN_GAP_SHARE = 0.02;
+
+const shownGapMs = (key: WindowKey) => Math.max(maxGapMs(60_000), WINDOW_MS[key] * SHOWN_GAP_SHARE);
 
 /** A number for an SVG attribute: a tenth of a unit is finer than a pixel. */
 const n = (x: number) => String(Math.round(x * 10) / 10);
@@ -69,7 +70,7 @@ function ticks(start: number, end: number, key: WindowKey): { at: number; label:
   return out;
 }
 
-/** The line of one window: what it reached, the steady pace, and when a window was checking. */
+/** The line of one window: what it reached, against the steady pace, dotted across a long stretch nobody checked. */
 export function chartSvg(key: WindowKey, series: Series, now: number): string {
   const end = series.resetsAt;
   const start = end - WINDOW_MS[key];
@@ -78,6 +79,7 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   const x = (t: number) => PAD.left + (Math.min(Math.max(t, start), end) - start) * (PLOT_W / WINDOW_MS[key]);
   const y = (p: number) => PAD.top + (1 - Math.max(0, p) / top) * PLOT_H;
   const base = y(0);
+  const shownGap = shownGapMs(key);
   const parts: string[] = [];
 
   parts.push(`<rect class="warn" x="${n(x(start))}" y="${n(y(top))}" width="${n(PLOT_W)}" height="${n(y(WARN_PCT) - y(top))}"/>`);
@@ -86,26 +88,13 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
     parts.push(`<text class="axis" x="${n(PAD.left - 6)}" y="${n(y(p) + 4)}" text-anchor="end">${p}%</text>`);
   }
   for (const t of ticks(start, end, key)) {
-    parts.push(`<line class="tick" x1="${n(x(t.at))}" x2="${n(x(t.at))}" y1="${n(base + 7)}" y2="${n(base + 11)}"/>`);
+    parts.push(`<line class="tick" x1="${n(x(t.at))}" x2="${n(x(t.at))}" y1="${n(base)}" y2="${n(base + 4)}"/>`);
     parts.push(`<text class="axis" x="${n(x(t.at))}" y="${n(H - 6)}" text-anchor="middle">${esc(t.label)}</text>`);
-  }
-
-  // The strip under the plot: a mark for each stretch read without a break, so a stretch nobody checked is a hole in it.
-  parts.push(`<rect class="track" x="${n(x(start))}" y="${n(base + 3)}" width="${n(PLOT_W)}" height="3"/>`);
-  const checked: [number, number][] = [];
-  runs.forEach((r, i) => (i && !r.gap ? (checked[checked.length - 1][1] = r.to) : checked.push([r.from, r.to])));
-  for (const [a, b] of checked) {
-    const label = a === b ? `Checked at ${when(a, key)}` : `Checked ${when(a, key)}–${when(b, key)}`;
-    parts.push(
-      `<rect class="checked" x="${n(x(a) - 1)}" y="${n(base + 3)}" width="${n(Math.max(2, x(b) - x(a) + 2))}" height="3">` +
-        `<title>${esc(label)}</title></rect>`,
-    );
   }
 
   parts.push(`<line class="pace" x1="${n(x(start))}" y1="${n(base)}" x2="${n(x(end))}" y2="${n(y(100))}"/>`);
 
   // The usage: a soft area under one line through the readings, dotted only across a silence long enough to matter.
-  const shownGap = Math.max(maxGapMs(60_000), WINDOW_MS[key] * SHOWN_GAP_SHARE);
   let path = "";
   let area = "";
   runs.forEach((r, i) => {
@@ -125,7 +114,8 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
     parts.push(`<path class="usage" d="${path}"/>`);
   }
 
-  if (now > start && now < end) {
+  // Now, only when it is well past the last reading: otherwise the dot at the end of the line already says where it is.
+  if (now > start && now < end && (!last || now - last.to >= shownGap)) {
     parts.push(`<line class="now" x1="${n(x(now))}" x2="${n(x(now))}" y1="${n(y(top))}" y2="${n(base)}"><title>Now</title></line>`);
   }
   if (last) parts.push(`<circle class="dot" cx="${n(x(last.to))}" cy="${n(y(last.pct))}" r="4"/>`);
@@ -161,14 +151,19 @@ export function summary(key: WindowKey, series: Series): string {
   return `${pct(last.pct)} at ${when(last.to, key)}, ${against}.${heading}`;
 }
 
+/**
+ * The readings as a table: a row each time the usage changed, at the first reading that showed it, and a row for each
+ * stretch nobody checked that the chart shows as one.
+ */
 function readingsTable(key: WindowKey, series: Series): string {
-  const rows = series.runs
-    .map((r) => {
-      const time = r.from === r.to ? when(r.from, key) : `${when(r.from, key)}–${when(r.to, key)}`;
-      return `<tr><td>${esc(time)}</td><td>${pct(r.pct)}</td><td>${r.gap ? "after a gap" : ""}</td></tr>`;
-    })
-    .join("");
-  return `<details><summary>Readings</summary><table><thead><tr><th>Time</th><th>Used</th><th></th></tr></thead><tbody>${rows}</tbody></table></details>`;
+  const rows: string[] = [];
+  series.runs.forEach((r, i) => {
+    const prev = series.runs[i - 1];
+    const broken = prev !== undefined && r.gap && r.from - prev.to >= shownGapMs(key);
+    if (broken) rows.push(`<tr class="gap"><td colspan="2">No readings ${esc(when(prev.to, key))}–${esc(when(r.from, key))}</td></tr>`);
+    if (!prev || broken || r.pct !== prev.pct) rows.push(`<tr><td>${esc(when(r.from, key))}</td><td>${pct(r.pct)}</td></tr>`);
+  });
+  return `<details><summary>Readings</summary><table><thead><tr><th>Time</th><th>Used</th></tr></thead><tbody>${rows.join("")}</tbody></table></details>`;
 }
 
 export interface ChartPageInput {
@@ -190,7 +185,7 @@ body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size
   padding: 0 20px 20px; max-width: 900px; }
 h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 4px; }
 h2 { font-size: 1.1em; font-weight: 600; margin: 24px 0 2px; }
-.sub, .note, .axis, td:last-child { color: var(--vscode-descriptionForeground); }
+.sub, .note, .axis, .gap td { color: var(--vscode-descriptionForeground); }
 .sub { margin: 0 0 8px; }
 .note { margin: 24px 0 0; font-size: 0.9em; }
 svg { width: 100%; height: auto; display: block; overflow: visible; }
@@ -202,8 +197,6 @@ svg { width: 100%; height: auto; display: block; overflow: visible; }
 .area { fill: var(--usage); fill-opacity: 0.14; }
 .usage { stroke: var(--usage); stroke-width: 2.25; fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .across { stroke: var(--usage); stroke-width: 2; stroke-dasharray: 1 4; stroke-linecap: round; }
-.track { fill: var(--vscode-descriptionForeground); fill-opacity: 0.15; }
-.checked { fill: var(--usage); fill-opacity: 0.6; }
 .now { stroke: var(--vscode-foreground); stroke-opacity: 0.4; stroke-width: 1; }
 .dot { fill: var(--usage); stroke: var(--vscode-editor-background); stroke-width: 2; }
 .hit { fill: transparent; }
@@ -222,9 +215,6 @@ const LEGEND =
   `<span><svg viewBox="0 0 24 10"><line class="usage" x1="2" y1="5" x2="22" y2="5"/></svg>Used</span>` +
   `<span><svg viewBox="0 0 24 10"><line class="pace" x1="0" y1="5" x2="24" y2="5"/></svg>Steady pace to 100% at the reset</span>` +
   `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` +
-  `<span><svg viewBox="0 0 24 10"><rect class="track" x="0" y="3.5" width="24" height="3"/>` +
-  `<rect class="checked" x="0" y="3.5" width="9" height="3"/><rect class="checked" x="15" y="3.5" width="9" height="3"/></svg>` +
-  `When a window was checking</span>` +
   `</div>`;
 
 function section(key: WindowKey, series: Series | undefined, reset: number | undefined, now: number): string {
