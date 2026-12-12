@@ -107,9 +107,9 @@ const OLDEST_VSCODE = require("../../package.json").engines.vscode.replace(/^[^\
 /**
  * Removes the VS Code downloads no run uses any more. Each release a test meets leaves a folder of about a gigabyte in
  * .vscode-test/ ("vscode-linux-x64-1.150.0"), and nothing else ever removes one. Kept: the newest, the oldest supported
- * version, and the one VSCODE_VERSION asks for. Returns the names it removed.
+ * version, and those in `keep` (the one VSCODE_VERSION asks for). Returns the names it removed.
  */
-function pruneDownloads(dir = path.resolve(__dirname, "..", "..", ".vscode-test"), keep = [OLDEST_VSCODE, process.env.VSCODE_VERSION]) {
+function pruneDownloads(dir = path.resolve(__dirname, "..", "..", ".vscode-test"), keep = [process.env.VSCODE_VERSION]) {
   let names;
   try {
     names = fs.readdirSync(dir);
@@ -121,7 +121,7 @@ function pruneDownloads(dir = path.resolve(__dirname, "..", "..", ".vscode-test"
     .map((name) => ({ name, version: /^vscode-.+-(\d+\.\d+\.\d+)$/.exec(name)?.[1] }))
     .filter((d) => d.version)
     .sort((a, b) => number(a.version) - number(b.version));
-  const kept = new Set([...keep, found[found.length - 1]?.version]);
+  const kept = new Set([OLDEST_VSCODE, ...keep, found[found.length - 1]?.version]);
   const stale = found.filter((d) => !kept.has(d.version)).map((d) => d.name);
   for (const name of stale) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   return stale;

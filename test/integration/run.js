@@ -16,6 +16,8 @@ const { homeEnv, launchArgs, makeScratch, pruneDownloads, scrubProcessEnv } = re
 const { startFakeApi } = require("./fake-api");
 
 async function main() {
+  // Read before the scrub below, which takes every VSCODE_* variable out of the environment, this one included.
+  const version = process.env.VSCODE_VERSION || "stable";
   // Set by VS Code's own terminals (and anything launched from them): ELECTRON_RUN_AS_NODE would make the VS Code
   // started below behave as plain Node and try to run the workspace path as a script, and the VSCODE_* ones tie it to the
   // VS Code of that terminal.
@@ -27,7 +29,7 @@ async function main() {
 
   try {
     await runTests({
-      version: process.env.VSCODE_VERSION || "stable",
+      version,
       extensionDevelopmentPath: root,
       extensionTestsPath: path.join(__dirname, "suite.js"),
       extensionTestsEnv: {
@@ -41,7 +43,7 @@ async function main() {
   } finally {
     await api.close();
     scratch.dispose();
-    for (const name of pruneDownloads()) console.log(`removed an old VS Code download: .vscode-test/${name}`);
+    for (const name of pruneDownloads(undefined, [version])) console.log(`removed an old VS Code download: .vscode-test/${name}`);
   }
 }
 
