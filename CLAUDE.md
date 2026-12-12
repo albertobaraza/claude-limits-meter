@@ -134,23 +134,34 @@ a test; the coverage gate in CI fails below the thresholds. There is no linter: 
 
 - The `commit` skill commits and pushes the feature branch, the `changelog` skill pushes its
   commit, and the `pr` skill rebases the branch onto `main` if it is behind, runs the
-  `changelog` skill itself when CI's changelog check would fail without it, and opens or
+  `changelog` skill itself when CI's changelog check would fail without it, runs the local gate, and opens or
   refreshes the pull request. They stop only for an **anomaly**, listed in
   `.claude/skills/commit/SKILL.md` (a rebase conflict that is not mechanical is one). Claude
   never pushes to `main` or from a branch that tracks it, never force-pushes (bar
   `--force-with-lease` right after that rebase), never skips hooks, never amends a pushed commit,
-  and never merges a pull request: a merge releases. Claude also never publishes (`vsce publish`,
-  `npm publish`): publishing is the user's call. `.claude/settings.json` denies both publishing and `gh pr merge`.
+  and merges a pull request (a merge releases, and with Marketplace publishing on, reaches every user) only through
+  the `merge` skill: when the user asks for it in the session, or in auto mode as below. Claude never publishes by
+  hand (`vsce publish`, `npm publish`), which `.claude/settings.json` denies.
   **Nobody pushes to `main`**: it is reached by merging a pull request (the `no-push-to-main` and
   `no-commit-to-branch` hooks, and `scripts/protect-main.sh` on GitHub once the repo is public).
+- **A branch is a batch, and its CI runs once.** CI runs on every pull request event (opening one, each push to it, each
+  rebase) across three systems and four VS Code setups, and every merge is a release. So several tasks go on one
+  branch, each in its own commits (ending `(#N)` when they are an issue's), and a pull request is opened, or pushed to,
+  only once the `pr` skill's local gate (CI's checks, run locally) passes. A branch of its own only for work that must
+  ship apart, such as an urgent fix.
 - **Auto mode**, which the user switches on with `/auto on` and which is on only while the flag file
   named in `.claude/skills/auto/SKILL.md` exists, adds the picking: Claude takes issues by priority
-  and works each through to a pull request with green CI. A choice of the user's that can wait goes
+  and works them one after another on one batch branch, which becomes one pull request when the loop is about to stop
+  (or at a cap, `--batch N`), which it merges, and follows the release, when CI is green and nothing in it is left to
+  review; a release that fails stops the loop. A choice of the user's that can wait goes
   on with Claude's recommendation and is noted to review together; an issue that cannot go on
   without the user is parked with its question, never asked directly, and the loop goes on with the
   other issues. Either way it goes into the run's one report, in `uncommitted/reports/` (Summary,
   then Open points by issue). A number after it (`/auto on 42`) is the issue to resolve, that one
   alone, and never a count of issues.
+- **`!N` is a pull request, `#N` an issue**, in what Claude writes to the owner: replies, the auto report, the skills'
+  own text (`!45`, `#28`). GitHub's own syntax keeps `#`, since GitHub only links that: a commit subject's `(#N)`, a
+  pull request's `Resolves #N`, and anything written into an issue, a pull request or a comment on GitHub.
 - Contribution workflow (branch names, commit style, hooks, changelog, PRs) is in
   [CONTRIBUTING.md](CONTRIBUTING.md): follow it instead of improvising. Never add a `Co-Authored-By` trailer.
 
