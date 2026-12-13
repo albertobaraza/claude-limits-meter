@@ -16,6 +16,11 @@ All notable changes to this extension are documented here, following
 - The usage charts are centred in their tab instead of sitting at its left edge.
 - *Readings* no longer has a row for each stretch without readings, nor one for the same percentage read again after it: it lists only the times the usage changed.
 - The charts' legend names the dotted line, *No readings for a while*, only when a chart draws one.
+- With `claudeLimitsMeter.commandLine` on, the Output channel says when a reading could not be written to the file `claude-limits` reads.
+
+### Fixed
+
+- On Windows, a reading was lost when a program was reading the file it had to be written to at that very moment: Windows does not let a file be replaced while it is open. `claude-limits --fresh`, which reads the file again and again while it waits, could wait its whole time and give up although the extension had taken the fresh reading; a reading could also fail to reach your other VS Code windows and the usage charts. The extension now tries again until the file is free.
 
 ## [0.11.4] - 2026-12-13
 
