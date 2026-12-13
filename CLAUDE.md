@@ -128,7 +128,7 @@ the UI side.
 
 ### Tests
 
-`test/unit/` mirrors `src/` and `scripts/` (run against the compiled `out/`). `test/integration/` is the real-VS-Code test:
+`test/unit/` mirrors `src/` and `scripts/` (run against the compiled `out/`). A unit test starts a child process only through `test/unit/child.js`, which kills it after 30 s: a synchronous child that hangs blocks the whole test file, so without it a hang stalls CI until the job is cancelled, naming no test. `test/integration/` is the real-VS-Code test:
 `run.js` starts VS Code with a throwaway HOME and a fake Claude API (`fake-api.js`, steered over HTTP by the suite), and
 `suite.js` runs inside the extension host with no framework, walking the one live extension through the states the API
 can put it in (no login, 200, 429, 401, 500, renewal, another window's reading or 429, a program's request) and reading the status-bar item through

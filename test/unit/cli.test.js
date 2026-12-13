@@ -2,12 +2,12 @@
 // and a clock of the test's own.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { run, parseArgs, readingText, EXIT, USAGE, MIN_FRESH_SECONDS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS } = require("../../out/cli.js");
 const { UsageExport } = require("../../out/export.js");
+const { spawnChild } = require("./child.js");
 
 const NOW = Date.parse("2026-01-01T00:00:00Z");
 const reading = (fiveHour, sevenDay, ageSeconds = 30) => ({
@@ -240,7 +240,7 @@ test("--help prints the usage, which names every option and the three exit statu
 /** Runs out/cli.js as a program, with the folder it reads put under `root` on whichever system this is. */
 function program(root, ...argv) {
   const env = { ...process.env, HOME: root, USERPROFILE: root, XDG_STATE_HOME: path.join(root, "state"), LOCALAPPDATA: path.join(root, "state") };
-  return spawnSync(process.execPath, [path.join(__dirname, "..", "..", "out", "cli.js"), ...argv], { encoding: "utf8", env });
+  return spawnChild(process.execPath, [path.join(__dirname, "..", "..", "out", "cli.js"), ...argv], { encoding: "utf8", env });
 }
 
 test("run as a program, it reads this machine's folder and answers with its exit status", async () => {

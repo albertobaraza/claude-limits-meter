@@ -1,7 +1,7 @@
 // The rules tying package.json, CHANGELOG.md and git tags together (scripts/release-metadata.js).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { spawnChild } = require("./child.js");
 const path = require("node:path");
 const { entries, notesFor, changelogProblems, unreleasedProblems } = require("../../scripts/release-metadata.js");
 
@@ -67,14 +67,14 @@ test("docs, tests, CI and tooling changes need no release", () => {
 
 test("this repository's own package.json and CHANGELOG.md agree (the CLI, end to end)", () => {
   const script = path.join(__dirname, "..", "..", "scripts", "release-metadata.js");
-  const res = spawnSync("node", [script, "check-changelog"], { encoding: "utf8" });
+  const res = spawnChild("node", [script, "check-changelog"], { encoding: "utf8" });
   assert.equal(res.status, 0, res.stderr);
-  const notes = spawnSync("node", [script, "notes"], { encoding: "utf8" });
+  const notes = spawnChild("node", [script, "notes"], { encoding: "utf8" });
   assert.equal(notes.status, 0);
   assert.ok(notes.stdout.trim().length > 0);
 });
 
 test("the CLI rejects an unknown command", () => {
   const script = path.join(__dirname, "..", "..", "scripts", "release-metadata.js");
-  assert.equal(spawnSync("node", [script, "nope"]).status, 2);
+  assert.equal(spawnChild("node", [script, "nope"]).status, 2);
 });
