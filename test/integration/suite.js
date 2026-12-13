@@ -509,6 +509,26 @@ const checks = {
     assert.equal((await files.read()).fiveHour.percent, 12);
   },
 
+  async "switched off while another running window has it on, the folder stays for that window, and this one's mark goes"() {
+    const files = commandLine();
+    const cfg = vscode.workspace.getConfiguration("claudeLimitsMeter");
+    // This suite runs in the extension's own process; its parent, VS Code, plays the window of another profile.
+    const own = path.join(files.holdersDir, String(process.pid));
+    const other = path.join(files.holdersDir, String(process.ppid));
+    assert.ok(fs.existsSync(own), "a window with the setting on leaves its mark");
+    fs.writeFileSync(other, "");
+    try {
+      await cfg.update("commandLine", undefined, vscode.ConfigurationTarget.Global);
+      await eventually("this window's mark to go", () => !fs.existsSync(own));
+      assert.ok(fs.existsSync(files.launcherFile), "the other window's command still runs");
+      assert.ok(fs.existsSync(other));
+    } finally {
+      fs.rmSync(other, { force: true });
+    }
+    await cfg.update("commandLine", true, vscode.ConfigurationTarget.Global);
+    await eventually("the mark to come back", () => fs.existsSync(own));
+  },
+
   async "switched off again, the folder is removed"() {
     const { dir } = commandLine();
     await vscode.workspace.getConfiguration("claudeLimitsMeter").update("commandLine", undefined, vscode.ConfigurationTarget.Global);

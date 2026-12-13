@@ -121,7 +121,10 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const exported = new UsageExport(stateDir());
   /** `undefined` until the setting has been followed once: what an earlier run left is not known to be right. */
   let commandLineOn: boolean | undefined;
+  /** Set once switching on has made the folder: from then on every check keeps it (see `UsageExport.hold`). */
+  let commandLineHeld = false;
   let stopWatchingRequests: (() => void) | undefined;
+  const cliPath = path.join(context.extensionPath, "out", "cli.js");
 
   const client = new ClaudeClient({
     ...defaultOptions({
@@ -223,6 +226,11 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       lastPollAt = Date.now(); // the end, not the start: see `checkAllowedAt`
       if (disposed) return;
       render();
+      if (commandLineHeld && (await exported.hold(cliPath))) {
+        // Another window removed the folder (a version before the marks, or one that raced this one at start).
+        logLine(`Command line: ${exported.dir} was gone, put back`);
+        watchRequests();
+      }
       if (commandLineOn) await exported.publish(state);
     })().finally(() => {
       inFlight = undefined;
@@ -273,6 +281,11 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   }
 
   // ── the command line ──
+  function watchRequests() {
+    stopWatchingRequests?.();
+    stopWatchingRequests = watchFile(exported.requestFile, () => void answerRequest());
+  }
+
   /** Looks again at a request this window left because it came too soon after its last check (see `answerRequest`). */
   let requestRetry: NodeJS.Timeout | undefined;
   /**
@@ -311,19 +324,27 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     const first = commandLineOn === undefined;
     commandLineOn = on;
     if (!on) {
+      commandLineHeld = false;
       stopWatchingRequests?.();
       stopWatchingRequests = undefined;
       clearTimeout(requestRetry);
-      // At the start there is a folder only if the setting was switched off while VS Code was closed: an earlier run's, with
-      // a reading nobody keeps up to date and a launcher that still runs.
+      // At the start there is a folder only if the setting is on elsewhere (a window of another profile, with settings of
+      // its own), or was switched off while VS Code was closed: then it is an earlier run's, with a reading nobody keeps
+      // up to date and a launcher that still runs. `letGo` tells the two apart.
       if (first && !(await exported.present())) return;
-      await exported.remove();
-      logLine(`Command line switched off: ${exported.dir} removed`);
+      const removed = await exported.letGo();
+      logLine(
+        removed
+          ? `Command line switched off: ${exported.dir} removed`
+          : `Command line switched off here: ${exported.dir} kept for another VS Code window that has it on`,
+      );
       return;
     }
-    const installed = await exported.installLauncher(path.join(context.extensionPath, "out", "cli.js"));
+    const installed = await exported.installLauncher(cliPath);
+    await exported.hold(cliPath);
+    commandLineHeld = true;
     logLine(installed ? `Command line switched on: ${exported.launcherFile}` : `Could not write ${exported.launcherFile}`);
-    stopWatchingRequests = watchFile(exported.requestFile, () => void answerRequest());
+    watchRequests();
     await inFlight; // a check that began before the setting was on has not written its reading
     if (commandLineOn && !disposed) await exported.publish(state);
     void answerRequest(); // one left while no window was there to see it
@@ -382,6 +403,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         clearInterval(clock);
         stopWatching();
         stopWatchingRequests?.();
+        if (commandLineHeld) void exported.release(); // best effort: a mark left by a process that is gone counts for nothing
         charts?.dispose();
       },
     },

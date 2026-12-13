@@ -334,3 +334,72 @@ test("switching off removes the three files and the folder, and leaves a folder 
   await files.remove();
   assert.deepEqual(fs.readdirSync(dir), ["notes.txt"]);
 });
+
+// ── several windows, some with the setting on and some off ──
+
+test("switching off in one window leaves the folder to another running window that has it on, and removes it after the last", async () => {
+  const { files, dir } = makeExport();
+  const running = new Set([101, 202]);
+  const isUp = (pid) => running.has(pid);
+  assert.equal(await files.hold("/x/cli.js", 101), true, "a first mark, and the launcher");
+  assert.equal(await files.hold("/x/cli.js", 202), true);
+  assert.equal(await files.hold("/x/cli.js", 202), false, "already held: nothing to put back");
+  await files.publish({ status: "ok", snapshot: SNAPSHOT });
+
+  // a window of another profile starts with the setting off: 101 and 202 still have it on
+  assert.equal(await files.letGo(303, isUp), false);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["claude-limits.cjs", "holders", "usage.json"]);
+  // 202 switches off too: 101 is still on
+  assert.equal(await files.letGo(202, isUp), false);
+  assert.deepEqual(fs.readdirSync(files.holdersDir), ["101"]);
+  // 101 closes, then a window with the setting off starts: nobody holds it any more
+  await files.release(101);
+  assert.equal(await files.letGo(303, isUp), true);
+  assert.equal(fs.existsSync(dir), false);
+});
+
+test("a mark left by a window that died, or that is not a process's, does not keep the folder", async () => {
+  const { files, dir } = makeExport();
+  await files.hold("/x/cli.js", 101); // 101 crashed: no release
+  fs.writeFileSync(path.join(files.holdersDir, "not-a-pid"), "");
+  fs.writeFileSync(path.join(files.holdersDir, "0"), "");
+  assert.equal(await files.letGo(303, () => false), true);
+  assert.equal(fs.existsSync(dir), false);
+});
+
+test("a window's own mark, put back by its last check, does not keep the folder it is letting go", async () => {
+  const { files, dir } = makeExport();
+  await files.hold("/x/cli.js", 101);
+  assert.equal(await files.letGo(101, () => true), true, "101 is running: it is the one switching off");
+  assert.equal(fs.existsSync(dir), false);
+});
+
+test("a folder another window removed is put back by the next check of a window that has it on", async () => {
+  const { files, dir } = makeExport();
+  await files.hold("/x/cli.js", 101);
+  assert.equal(await files.hold("/x/cli.js", 101), false);
+  await files.remove(); // what a version before the marks did, whoever had the setting on
+  assert.equal(await files.hold("/x/cli.js", 101), true);
+  assert.equal(fs.existsSync(files.launcherFile), true);
+  fs.rmSync(files.launcherFile);
+  assert.equal(await files.hold("/x/cli.js", 101), true, "the launcher alone");
+  assert.match(fs.readFileSync(files.launcherFile, "utf8"), /"\/x\/cli\.js"/);
+  assert.deepEqual(fs.readdirSync(files.holdersDir), ["101"]);
+  assert.ok(fs.existsSync(dir));
+});
+
+test("a mark cannot be left in a folder that is not the user's own", { skip: process.platform === "win32" }, async () => {
+  const { files, dir, root } = makeExport();
+  const elsewhere = path.join(root, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  fs.symlinkSync(elsewhere, dir);
+  assert.equal(await files.hold("/x/cli.js", 101), false);
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
+});
+
+test("isRunning: this process is, a process group or a number that is no process is not", () => {
+  const { isRunning } = require("../../out/export.js");
+  assert.equal(isRunning(process.pid), true);
+  for (const pid of [0, -1, 1.5, Number.NaN, 2 ** 31 - 2]) assert.equal(isRunning(pid), false, String(pid));
+});
