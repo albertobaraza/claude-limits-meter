@@ -124,7 +124,7 @@ const checks = {
   async "with no Claude login the item says so, marked as a development build"() {
     removeLogin(home());
     const item = await checked();
-    assert.equal(item.text, "$(sparkle) no login DEV");
+    assert.equal(item.text, "$(account) – DEV");
     assert.equal(item.backgroundColor, DEV_COLOR);
     assertIn(item.tooltip, "$(beaker) **Development build**", "the tooltip");
     assertIn(item.tooltip, "No Claude Code login found", "the tooltip");
@@ -195,7 +195,7 @@ const checks = {
   async "a 401 reads as an expired login, with the last reading kept"() {
     await answer(401);
     const item = await checked();
-    assert.equal(item.text, "$(sparkle) ! DEV");
+    assert.equal(item.text, "$(key) 42% DEV", "the last reading, behind the expired mark");
     assertIn(item.tooltip, "Token expired", "the tooltip");
     assertIn(item.tooltip, "| $(watch) Session | · | **42%** |", "the tooltip");
   },
@@ -203,7 +203,7 @@ const checks = {
   async "a 500 shows an error and the status, never a response body"() {
     await answer(500, { body: { error: "boom", leaked: FAKE_TOKENS.access } });
     const item = await checked();
-    assert.equal(item.text, "$(sparkle) ✗ DEV");
+    assert.equal(item.text, "$(error) 42% DEV");
     assertIn(item.tooltip, "Usage fetch failed: HTTP 500", "the tooltip");
     assert.ok(!item.tooltip.includes("boom") && !item.tooltip.includes(FAKE_TOKENS.access), "the body must not be shown");
   },
@@ -215,7 +215,7 @@ const checks = {
     await answer(307, { headers: { location: elsewhere }, body: { redirected: true } });
     await forgetRequests();
     const item = await checked();
-    assert.equal(item.text, "$(sparkle) ✗ DEV");
+    assert.equal(item.text, "$(error) 42% DEV");
     assertIn(item.tooltip, "Usage fetch failed: HTTP 307", "the tooltip names the status, as for any other refusal");
     const sent = (await requests()).filter((r) => r.endpoint === "usage");
     assert.equal(sent.length, 1, `the redirect was followed: ${sent.length} requests reached the API`);
@@ -269,7 +269,7 @@ const checks = {
     writeLogin(home(), { expired: true });
     await forgetRequests();
     const item = await checked();
-    assert.equal(item.text, "$(sparkle) ! DEV");
+    assert.equal(item.text, "$(key) 55% DEV");
     assert.deepEqual(await requests(), [], "no token request, and the expired token is never sent");
     assert.equal(readLogin(home()).refreshToken, FAKE_TOKENS.refresh, "the login is left as it was");
   },
@@ -286,7 +286,7 @@ const checks = {
       writeLogin(home(), { expired: true });
       await forgetRequests();
       const item = await checked();
-      assert.equal(item.text, "$(sparkle) ! DEV", "the login is still reported as expired");
+      assert.equal(item.text, "$(key) 55% DEV", "the login is still reported as expired");
       assert.deepEqual(await requests(), [], "no token request: the refresh token stayed where it was");
       assert.equal(readLogin(home()).refreshToken, FAKE_TOKENS.refresh, "the login is left as it was");
     } finally {

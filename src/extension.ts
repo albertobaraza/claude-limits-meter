@@ -143,12 +143,14 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   // ── rendering ──
   const hoverCommands = { refresh: CMD_REFRESH, openSettings: CMD_OPEN_SETTINGS };
-  function render() {
+  /** Draws the item (and the charts' tab, if open) from the state; `checking` while a check the user asked for runs. */
+  function render(checking = false) {
     void drawCharts();
     const plain = statusView(state, hoverCommands, Date.now(), {
       showWeekly: cfg().get<boolean>("showWeekly", false),
       showResetTime: cfg().get<boolean>("showResetTime", false),
       resetTimeFormat: cfg().get<ResetTimeFormat>("resetTimeFormat", "timeLeft"),
+      checking,
     });
     const view = dev ? devView(plain) : plain;
     // Every setter is a message to the window, so only what changed is set: the minute's redraw is mostly a no-op.
@@ -277,7 +279,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       render();
       return;
     }
-    item.text = "$(sync~spin) …";
+    render(true); // the same text behind a spinning mark until the check is done
     await poll(CHECK_GAP_MS.refresh);
     schedule();
   }
@@ -395,7 +397,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const stopWatching = watchFile(sharedFile, () => void followOtherWindows());
   // The hover counts down to each reset, so it is drawn again every minute: with the window unfocused, or while Claude is rate
   // limiting us, no check may come for a long time, and the minutes it shows would only be right at the last one.
-  const clock = setInterval(render, 60_000);
+  const clock = setInterval(() => render(), 60_000);
 
   context.subscriptions.push(
     log,

@@ -1,9 +1,9 @@
 // How a State looks: the status-bar text, the hover tooltip (Markdown) and the click menu.
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
-import { bar, clockTime, pct, resetClock, timeLeft } from "./format";
+import { bar, clockTime, pct, resetClock, resetMs, timeLeft } from "./format";
 import type { WindowKey } from "./history";
-import type { Snapshot, State } from "./state";
+import type { Snapshot, State, Status } from "./state";
 
 export const SETTINGS = "claudeLimitsMeter";
 
@@ -53,6 +53,11 @@ export interface ViewOptions {
    * both.
    */
   resetTimeFormat?: ResetTimeFormat;
+  /**
+   * A check the user asked for (Refresh Now) is running: the text keeps what it shows, behind a spinning mark in place of
+   * the state's.
+   */
+  checking?: boolean;
 }
 
 export type ResetTimeFormat = "timeLeft" | "clockTime";
@@ -109,24 +114,47 @@ function summaryTable(s: Snapshot, now: number): string {
   ].join("\n");
 }
 
+/** One window as the status-bar text gives it: how much of it is used and when it resets. */
+interface WindowUsage {
+  used: number;
+  reset: string | null | undefined;
+}
+
 /**
- * The numbers in the status-bar text: the 5-hour session alone, or next to the 7-day week with each marked by its icon
- * (SESSION_ICON, WEEK_ICON), each followed by when
+ * The 5-hour session and the 7-day week as the status-bar text gives them, from the reading the state holds, or undefined
+ * for a window with no number to give. Only ok's reading is fresh: one held over from before (an expired login, a rate
+ * limit, a failed check) says nothing any more about a window that has reset since it was taken, so that window is left
+ * without a number, as in a state with no reading at all.
+ */
+function shownWindows(state: State, now: number): [WindowUsage | undefined, WindowUsage | undefined] {
+  const s = state.snapshot;
+  if (!s) return [undefined, undefined];
+  const held = state.status !== "ok";
+  const one = (used: number, reset: string | null | undefined) => (held && resetMs(reset) <= now ? undefined : { used, reset });
+  return [one(s.fiveHour, s.fiveHourReset), one(s.sevenDay, s.sevenDayReset)];
+}
+
+/**
+ * The numbers in the status-bar text, laid out the way the settings ask whatever the state: the 5-hour session alone, or
+ * next to the 7-day week with each marked by its icon (SESSION_ICON, WEEK_ICON), each followed by when
  * it resets when `showResetTime` is on: the time left ("42% (2h 13m)") or, with `resetTimeFormat` "clockTime", the clock time
  * ("42% (15:40)"). A reset time the reading did not give, or could not be read, is left out rather than shown as "(?)": the
- * hover still says "?". The time left counts down with the extension's once-a-minute render.
+ * hover still says "?". The time left counts down with the extension's once-a-minute render. A window with no number
+ * (`shownWindows`) shows `placeholder` instead, and no reset time.
  */
 function usageText(
-  s: Snapshot,
+  [fiveHour, sevenDay]: [WindowUsage | undefined, WindowUsage | undefined],
+  placeholder: string,
   now: number,
   { showWeekly = false, showResetTime = false, resetTimeFormat }: ViewOptions,
 ): string {
-  const one = (used: number, reset: string | null | undefined) => {
-    const left = showResetTime ? resetText(reset, now, resetTimeFormat) : undefined;
-    return `${pct(used)}${left && left !== "?" ? ` (${left})` : ""}`;
+  const one = (w: WindowUsage | undefined) => {
+    if (!w) return placeholder;
+    const left = showResetTime ? resetText(w.reset, now, resetTimeFormat) : undefined;
+    return `${pct(w.used)}${left && left !== "?" ? ` (${left})` : ""}`;
   };
-  const five = one(s.fiveHour, s.fiveHourReset);
-  return showWeekly ? `${SESSION_ICON} ${five} · ${WEEK_ICON} ${one(s.sevenDay, s.sevenDayReset)}` : five;
+  const five = one(fiveHour);
+  return showWeekly ? `${SESSION_ICON} ${five} · ${WEEK_ICON} ${one(sevenDay)}` : five;
 }
 
 /**
@@ -148,17 +176,18 @@ function readingInWords(s: Snapshot, now: number, format: ResetTimeFormat | unde
 
 function accessibilityLabel(state: State, now: number, format: ResetTimeFormat | undefined): string {
   const s = state.snapshot;
+  const last = s ? `; last reading: ${readingInWords(s, now, format)}` : "";
   switch (state.status) {
     case "loading":
       return "Claude usage: loading";
     case "noCreds":
       return "Claude usage: no Claude Code login found";
     case "expired":
-      return "Claude usage: the stored token has expired";
+      return `Claude usage: the stored token has expired${last}`;
     case "rateLimited":
       return `Claude usage, rate limited, retrying automatically: ${s ? readingInWords(s, now, format) : "no reading yet"}`;
     case "error":
-      return "Claude usage: the check failed, hover for the reason";
+      return `Claude usage: the check failed, hover for the reason${last}`;
     case "ok":
       return `Claude usage: ${readingInWords(state.snapshot, now, format)}`;
   }
@@ -168,6 +197,17 @@ function accessibilityLabel(state: State, now: number, format: ResetTimeFormat |
 export function escapeMarkdown(s: string): string {
   return s.replace(/\s+/g, " ").replace(/[\\`*_{}[\]()#+\-.!|<>~=&$]/g, "\\$&");
 }
+
+/**
+ * The mark of a state that needs a look: in front of the status-bar text in place of the sparkle (`statusText`), and at the
+ * start of the state's line in the hover and the menu (`notice`), so the three say it the same way.
+ */
+const STATUS_ICON: Record<Exclude<Status, "ok" | "loading">, string> = {
+  noCreds: "account",
+  expired: "key",
+  rateLimited: "clock",
+  error: "error",
+};
 
 /**
  * What a state that needs explaining says, once for both places it is said: the hover, as Markdown, and the click menu, as
@@ -187,13 +227,13 @@ function notice(state: State): Notice | undefined {
       return { icon: "sync~spin", title: "Loading…" };
     case "noCreds":
       return {
-        icon: "warning",
+        icon: STATUS_ICON.noCreds,
         title: "No Claude Code login found",
         detail: "Sign in to Claude Code first: run `claude` in a terminal and authenticate.",
       };
     case "expired":
       return {
-        icon: "warning",
+        icon: STATUS_ICON.expired,
         title: "Token expired",
         detail:
           "It renews the next time Claude Code is used, and this bar picks it up automatically. To renew it from here " +
@@ -201,40 +241,36 @@ function notice(state: State): Notice | undefined {
       };
     case "rateLimited":
       // No countdown: it rounds to whole minutes, so the last minute of a wait read "0m". Refresh Now is the button.
-      return { icon: "clock", title: "Rate limited", detail: "Claude is rate limiting requests. The extension will retry automatically." };
+      return { icon: STATUS_ICON.rateLimited, title: "Rate limited", detail: "Claude is rate limiting requests. The extension will retry automatically." };
     case "error":
-      return { icon: "error", title: "Error", detail: state.error, fromOutside: true };
+      return { icon: STATUS_ICON.error, title: "Error", detail: state.error, fromOutside: true };
     case "ok":
       return undefined;
   }
 }
 
-/** A notice as one line of the hover: "$(warning) **Token expired.** It renews…". */
+/** A notice as one line of the hover: "$(key) **Token expired.** It renews…". */
 function noticeMarkdown(n: Notice): string {
   if (!n.detail) return `$(${n.icon}) **${n.title}**`;
   return `$(${n.icon}) **${n.title}.** ${n.fromOutside ? escapeMarkdown(n.detail) : n.detail}`;
 }
 
-/** The status-bar text: the reading, or a word or mark that stands for no number ("…", "no login", "!", "✗"). */
+/**
+ * The text keeps the layout the settings ask for in every state, and the state shows as the mark in front of it:
+ *
+ * - ok: the reading, behind the sparkle, or with the week shown behind nothing, as its icons mark the item well enough
+ *   (two icons, not three);
+ * - a state that needs a look (no login, an expired token, a rate limit, a failed check): its STATUS_ICON in place of the sparkle,
+ *   in front of the week's icons too, since it says something they do not. Its text is the last reading if there is one,
+ *   with a "–" for any number it does not have;
+ * - the first check: "…" for every number, behind the sparkle as for ok;
+ * - a check the user asked for (`checking`): a spinning mark in front of whatever the state shows.
+ */
 function statusText(state: State, now: number, options: ViewOptions): string {
-  switch (state.status) {
-    case "loading":
-      return "$(sparkle) …";
-    case "noCreds":
-      return "$(sparkle) no login";
-    case "expired":
-      return "$(sparkle) !";
-    case "rateLimited":
-      // The rate limit's clock stays even with the week's icons: it says something they do not.
-      return `$(clock) ${state.snapshot ? usageText(state.snapshot, now, options) : "…"}`;
-    case "error":
-      return "$(sparkle) ✗";
-    case "ok": {
-      // With the week shown, its icons mark the item well enough, so the sparkle goes and the text has two icons, not three.
-      const usage = usageText(state.snapshot, now, options);
-      return options.showWeekly ? usage : `$(sparkle) ${usage}`;
-    }
-  }
+  const usage = usageText(shownWindows(state, now), state.status === "loading" ? "…" : "–", now, options);
+  const icon = options.checking ? "sync~spin" : state.status === "ok" || state.status === "loading" ? undefined : STATUS_ICON[state.status];
+  if (icon) return `$(${icon}) ${usage}`;
+  return options.showWeekly ? usage : `$(sparkle) ${usage}`;
 }
 
 export function statusView(
@@ -248,9 +284,8 @@ export function statusView(
   let markdown = `**Claude usage**${n ? `\n\n${noticeMarkdown(n)}` : ""}`;
   if (s) markdown += `\n\n${summaryTable(s, now)}\n\n_Last checked: ${clockTime(s.checkedAt)}_`;
   markdown += `\n\n[Refresh Now](command:${commands.refresh}) · [Settings](command:${commands.openSettings})`;
-  // Only a state whose text shows a reading is coloured.
-  const showsReading = state.status === "ok" || state.status === "rateLimited";
-  const warn = showsReading && s !== undefined && (s.fiveHour >= WARN_PCT || s.sevenDay >= WARN_PCT);
+  // Coloured by the numbers the text shows (the week's whether or not it is in the text), never by one it leaves out.
+  const warn = shownWindows(state, now).some((w) => w !== undefined && w.used >= WARN_PCT);
   return { text: statusText(state, now, options), markdown, warn, accessibility: accessibilityLabel(state, now, options.resetTimeFormat) };
 }
 

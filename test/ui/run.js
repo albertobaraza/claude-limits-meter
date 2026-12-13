@@ -148,7 +148,8 @@ const scenarios = {
   async "no login"({ executable, scratch }) {
     await inWindow(executable, scratch, "no-login", async (page) => {
       const item = await statusItem(page);
-      assert.equal((await item.innerText()).trim(), "no login", "the item says there is no login");
+      assert.equal((await item.innerText()).trim(), "–", "no number to give");
+      assert.equal(await item.locator(".codicon-account").count(), 1, "the item shows the no-login mark");
       await screenshot(page, "no-login-bar");
 
       const tooltip = await hoverTooltip(page, item, "no-login");
@@ -180,7 +181,8 @@ const scenarios = {
     writeLogin(scratch.home, { expired: true });
     await inWindow(executable, scratch, "expired", async (page) => {
       const item = await statusItem(page);
-      assert.equal((await item.innerText()).trim(), "!", "the item shows the expired mark");
+      assert.equal((await item.innerText()).trim(), "–", "no reading yet");
+      assert.equal(await item.locator(".codicon-key").count(), 1, "the item shows the expired mark");
 
       const tooltip = await hoverTooltip(page, item, "expired");
       assert.match(tooltip, /Token expired/);

@@ -47,12 +47,14 @@ test("showWeekly puts the 7-day week next to the 5-hour session in the status-ba
   assert.equal(both({ status: "ok", snapshot: SNAPSHOT }).text, "$(watch) 42% · $(calendar) 18%");
   // The rate limit's clock is not the sparkle: it says the reading is held back, so it stays in front of the icons.
   assert.equal(both({ status: "rateLimited", snapshot: SNAPSHOT, retryAt: NOW + 1000 }).text, "$(clock) $(watch) 42% · $(calendar) 18%");
-  assert.equal(both({ status: "rateLimited", retryAt: NOW + 1000 }).text, "$(clock) …", "no reading yet");
-  // The states that show a symbol instead of numbers are the same with the setting on.
-  for (const status of ["loading", "noCreds", "expired", "error"]) {
-    const state = { status, snapshot: SNAPSHOT, error: "x" };
-    assert.equal(both(state).text, view(state).text, status);
-  }
+  assert.equal(both({ status: "rateLimited", retryAt: NOW + 1000 }).text, "$(clock) $(watch) – · $(calendar) –", "no reading yet");
+  // Every other state keeps the same layout, with its own mark in front and a placeholder for a number it does not have.
+  assert.equal(both({ status: "loading" }).text, "$(watch) … · $(calendar) …");
+  assert.equal(both({ status: "noCreds" }).text, "$(account) $(watch) – · $(calendar) –");
+  assert.equal(both({ status: "expired", snapshot: SNAPSHOT }).text, "$(key) $(watch) 42% · $(calendar) 18%");
+  assert.equal(both({ status: "expired" }).text, "$(key) $(watch) – · $(calendar) –");
+  assert.equal(both({ status: "error", error: "x", snapshot: SNAPSHOT }).text, "$(error) $(watch) 42% · $(calendar) 18%");
+  assert.equal(both({ status: "error", error: "x" }).text, "$(error) $(watch) – · $(calendar) –");
   // Off is the default, whether the option is left out, empty or false, and the hover is the same either way.
   assert.equal(statusView({ status: "ok", snapshot: SNAPSHOT }, COMMANDS, NOW, {}).text, "$(sparkle) 42%");
   assert.equal(statusView({ status: "ok", snapshot: SNAPSHOT }, COMMANDS, NOW, { showWeekly: false }).text, "$(sparkle) 42%");
@@ -72,16 +74,17 @@ test("showResetTime puts the time until each shown window resets after its usage
   // A rate limit still shows the last reading, with its reset time.
   const limited = { status: "rateLimited", snapshot: SNAPSHOT, retryAt: NOW + 1000 };
   assert.equal(text(limited, { showResetTime: true, showWeekly: true }), "$(clock) $(watch) 42% (2h 13m) · $(calendar) 18% (4d 2h)");
-  assert.equal(text({ status: "rateLimited", retryAt: NOW + 1000 }, { showResetTime: true }), "$(clock) …", "no reading yet");
+  assert.equal(text({ status: "rateLimited", retryAt: NOW + 1000 }, { showResetTime: true }), "$(clock) –", "no reading yet");
   // A reset time missing or unreadable is left out of the bar (the hover says "?"), and so is a missing reading's.
   const noReset = { status: "ok", snapshot: { ...SNAPSHOT, fiveHourReset: null, sevenDayReset: "not a date" } };
   assert.equal(text(noReset, { showResetTime: true, showWeekly: true }), "$(watch) 42% · $(calendar) 18%");
   assert.equal(text({ status: "ok", snapshot: { ...SNAPSHOT, fiveHourReset: undefined } }, { showResetTime: true }), "$(sparkle) 42%");
-  // The states that show a symbol instead of numbers, and the hover, are the same with the setting on.
-  for (const status of ["loading", "noCreds", "expired", "error"]) {
-    const state = { status, snapshot: SNAPSHOT, error: "x" };
-    assert.equal(text(state, { showResetTime: true, showWeekly: true }), view(state).text, status);
-  }
+  // Every state keeps the layout: a reading held over from before with its reset times, and no reset time beside a placeholder.
+  const full = { showResetTime: true, showWeekly: true };
+  assert.equal(text({ status: "error", error: "x", snapshot: SNAPSHOT }, full), "$(error) $(watch) 42% (2h 13m) · $(calendar) 18% (4d 2h)");
+  assert.equal(text({ status: "expired" }, full), "$(key) $(watch) – · $(calendar) –");
+  assert.equal(text({ status: "noCreds" }, full), "$(account) $(watch) – · $(calendar) –");
+  assert.equal(text({ status: "loading" }, full), "$(watch) … · $(calendar) …");
   assert.equal(statusView(ok, COMMANDS, NOW, { showResetTime: true }).markdown, view(ok).markdown);
   assert.equal(statusView(ok, COMMANDS, NOW, { showResetTime: true }).warn, view(ok).warn);
 });
@@ -164,9 +167,15 @@ test("a screen reader hears the reading in words, both windows and their resets,
   assert.equal(label(ok, {}, Date.parse("2026-01-01T02:13:00Z")), "Claude usage: session 42%, resets now; week 18%, resets in 3d 23h");
   assert.equal(label({ status: "loading" }), "Claude usage: loading");
   assert.equal(label({ status: "noCreds" }), "Claude usage: no Claude Code login found");
-  assert.equal(label({ status: "expired", snapshot: SNAPSHOT }), "Claude usage: the stored token has expired");
+  // A reading held over from before is read out as the last one, as the text shows it.
+  assert.equal(label({ status: "expired", snapshot: SNAPSHOT }), `Claude usage: the stored token has expired; last reading: ${words}`);
+  assert.equal(label({ status: "expired" }), "Claude usage: the stored token has expired");
   // The error's own text is in the hover, not read out with the item.
-  assert.equal(label({ status: "error", snapshot: SNAPSHOT, error: "secret-ish detail" }), "Claude usage: the check failed, hover for the reason");
+  assert.equal(
+    label({ status: "error", snapshot: SNAPSHOT, error: "secret-ish detail" }),
+    `Claude usage: the check failed, hover for the reason; last reading: ${words}`,
+  );
+  assert.equal(label({ status: "error", error: "secret-ish detail" }), "Claude usage: the check failed, hover for the reason");
   assert.equal(devView(view(ok)).accessibility, `Development build. Claude usage: ${words}`);
 });
 
@@ -182,17 +191,25 @@ test("the text is flagged to turn yellow from 90% in the 5-hour session or in th
   // It does not depend on the week being in the text: a week at 95% is a warning even when only the session is shown.
   assert.equal(warn(10, 95, "ok", { showWeekly: false }), true);
   assert.equal(warn(10, 95, "ok", { showWeekly: true }), true);
-  // A rate limit still shows the last reading, so it is flagged the same way.
-  assert.equal(warn(95, 10, "rateLimited"), true);
-  assert.equal(warn(50, 10, "rateLimited"), false);
+  // A rate limit, an expired login and a failed check still show the last reading, so they are flagged the same way.
+  for (const status of ["rateLimited", "expired", "error"]) {
+    assert.equal(warn(95, 10, status), true, status);
+    assert.equal(warn(50, 10, status), false, status);
+  }
 });
 
 test("a text with no number in it is never flagged, however high the old reading was", () => {
-  const high = { ...SNAPSHOT, fiveHour: 99, sevenDay: 99 };
-  for (const status of ["loading", "noCreds", "expired", "error"]) {
-    assert.equal(view({ status, snapshot: high, error: "x" }).warn, false, status);
+  for (const status of ["loading", "noCreds", "expired", "rateLimited", "error"]) {
+    assert.equal(view({ status, retryAt: NOW + 1000, error: "x" }).warn, false, status);
   }
-  assert.equal(view({ status: "rateLimited", retryAt: NOW + 1000 }).warn, false, "no reading yet");
+  // A held reading whose windows have both reset since it was taken shows no number, so it is not flagged either.
+  const high = { ...SNAPSHOT, fiveHour: 99, sevenDay: 99 };
+  const later = Date.parse("2026-01-06T00:00:00Z");
+  for (const status of ["expired", "rateLimited", "error"]) {
+    const state = { status, snapshot: high, retryAt: later + 1000, error: "x" };
+    assert.equal(statusView(state, COMMANDS, later, { showWeekly: true }).text.includes("99"), false, status);
+    assert.equal(statusView(state, COMMANDS, later).warn, false, status);
+  }
 });
 
 test("the hover lists both windows one above the other, each with its usage, the time until it resets and the time it resets at, with no header, and when they were checked", () => {
@@ -270,14 +287,15 @@ test("loading", () => {
 
 test("noCreds says how to sign in, and shows no old reading", () => {
   const { text, markdown } = view({ status: "noCreds" });
-  assert.equal(text, "$(sparkle) no login");
+  assert.equal(text, "$(account) –");
   assert.match(markdown, /No Claude Code login found/);
   assert.doesNotMatch(markdown, /\| \$\(watch\) Session \|/);
 });
 
 test("expired explains the way out, names the setting and still shows the last reading", () => {
   const { text, markdown } = view({ status: "expired", snapshot: SNAPSHOT });
-  assert.equal(text, "$(sparkle) !");
+  assert.equal(text, "$(key) 42%");
+  assert.equal(view({ status: "expired" }).text, "$(key) –", "no reading yet");
   assert.match(markdown, new RegExp(`${SETTINGS}\\.refreshExpiredToken`));
   assert.match(markdown, /\| \$\(watch\) Session \|/);
 });
@@ -288,7 +306,35 @@ test("rateLimited shows a clock, the last reading, and that the extension retrie
   assert.equal(text, "$(clock) 42%");
   assert.match(markdown, /rate limiting requests\. The extension will retry automatically\./);
   assert.match(markdown, /\| \$\(watch\) Session \|/);
-  assert.equal(view({ status: "rateLimited", retryAt: NOW + 1000 }).text, "$(clock) …", "no reading yet");
+  assert.equal(view({ status: "rateLimited", retryAt: NOW + 1000 }).text, "$(clock) –", "no reading yet");
+});
+
+test("a reading held over from before gives no number for a window that has reset since: it says nothing about the new one", () => {
+  const options = { showWeekly: true, showResetTime: true };
+  const at = (state, now) => statusView(state, COMMANDS, now, options).text;
+  const later = NOW + 3 * 60 * 60_000; // the session reset at 02:13, the week resets on the 5th
+  assert.equal(at({ status: "expired", snapshot: SNAPSHOT }, later), "$(key) $(watch) – · $(calendar) 18% (3d 23h)");
+  assert.equal(at({ status: "error", error: "x", snapshot: SNAPSHOT }, later), "$(error) $(watch) – · $(calendar) 18% (3d 23h)");
+  assert.equal(at({ status: "rateLimited", snapshot: SNAPSHOT, retryAt: later + 1000 }, later), "$(clock) $(watch) – · $(calendar) 18% (3d 23h)");
+  // A fresh reading is shown as it came, "now" and all, until the next check a minute later brings the new window.
+  assert.equal(at({ status: "ok", snapshot: SNAPSHOT }, later), "$(watch) 42% (now) · $(calendar) 18% (3d 23h)");
+  // The hover still has the old reading in full, with when it was taken.
+  assert.match(statusView({ status: "expired", snapshot: SNAPSHOT }, COMMANDS, later).markdown, /\| \$\(watch\) Session \| · \| \*\*42%\*\* \| · \| now \|/);
+});
+
+test("while a check the user asked for runs, the text keeps what it shows behind a spinning mark, and nothing else changes", () => {
+  const ok = { status: "ok", snapshot: SNAPSHOT };
+  const checking = (state, options = {}) => statusView(state, COMMANDS, NOW, { ...options, checking: true });
+  assert.equal(checking(ok).text, "$(sync~spin) 42%");
+  assert.equal(checking(ok, { showWeekly: true, showResetTime: true }).text, "$(sync~spin) $(watch) 42% (2h 13m) · $(calendar) 18% (4d 2h)");
+  assert.equal(checking({ status: "error", error: "x" }, { showWeekly: true }).text, "$(sync~spin) $(watch) – · $(calendar) –");
+  assert.equal(checking({ status: "rateLimited", snapshot: SNAPSHOT, retryAt: NOW + 1000 }).text, "$(sync~spin) 42%");
+  const high = { status: "ok", snapshot: { ...SNAPSHOT, fiveHour: 95 } };
+  for (const state of [ok, high, { status: "noCreds" }]) {
+    const { text: _a, ...plain } = view(state);
+    const { text: _b, ...busy } = checking(state);
+    assert.deepEqual(busy, plain, state.status);
+  }
 });
 
 test("a rate limit shows no countdown, which read \"0m\" for the last minute of a wait", () => {
@@ -326,7 +372,8 @@ test("the menu says Claude is rate limiting and that it retries by itself, betwe
 
 test("error shows the message and the last reading if there is one", () => {
   const withReading = view({ status: "error", error: "Usage fetch failed: HTTP 500", snapshot: SNAPSHOT });
-  assert.equal(withReading.text, "$(sparkle) ✗");
+  assert.equal(withReading.text, "$(error) 42%");
+  assert.equal(view({ status: "error", error: "x" }).text, "$(error) –");
   assert.match(withReading.markdown, /\$\(error\) \*\*Error\.\*\* Usage fetch failed: HTTP 500/);
   assert.match(withReading.markdown, /\| \$\(watch\) Session \|/);
   assert.doesNotMatch(view({ status: "error", error: "x" }).markdown, /\| \$\(watch\) Session \|/);
@@ -382,11 +429,11 @@ test("the menu explains a state that needs it, as plain text, between the usage 
   const labels = (state) => menuEntries(state, NOW).map((e) => e.label);
 
   const noCreds = menuEntries({ status: "noCreds" }, NOW)[1];
-  assert.equal(noCreds.label, "$(warning) No Claude Code login found");
+  assert.equal(noCreds.label, "$(account) No Claude Code login found");
   assert.match(noCreds.detail, /Sign in to Claude Code first/);
 
   const expired = menuEntries({ status: "expired", snapshot: SNAPSHOT }, NOW)[2];
-  assert.equal(expired.label, "$(warning) Token expired");
+  assert.equal(expired.label, "$(key) Token expired");
   assert.match(expired.detail, new RegExp(`${SETTINGS}\\.refreshExpiredToken`));
   assert.doesNotMatch(expired.detail, /`/, "no Markdown in a QuickPick");
 
@@ -412,7 +459,7 @@ test("the hover and the menu say the same thing about a state, as Markdown in on
     assert.ok(entry, `${state.status}: the menu has the hover's "${title}"`);
     if (entry.detail) assert.ok(line.replace(/`/g, "").endsWith(entry.detail), `${state.status}: ${line}`);
   }
-  assert.equal(view({ status: "noCreds" }).markdown.split("\n\n")[1], "$(warning) **No Claude Code login found.** Sign in to Claude Code first: run `claude` in a terminal and authenticate.");
+  assert.equal(view({ status: "noCreds" }).markdown.split("\n\n")[1], "$(account) **No Claude Code login found.** Sign in to Claude Code first: run `claude` in a terminal and authenticate.");
   assert.equal(view({ status: "loading" }).markdown.split("\n\n")[1], "$(sync~spin) **Loading…**");
 });
 
