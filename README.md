@@ -26,16 +26,18 @@ Hover the status bar item for both windows one above the other, with how much of
 | --- | --- |
 | `✦ 42%` | Your 5-hour session usage. With `claudeLimitsMeter.showWeekly` on: `⌚ 42% · 📅 18%`, a watch icon for the session and a calendar for the week in place of the sparkle (the hover and the click menu mark their rows the same way). With `claudeLimitsMeter.showResetTime` on, each window is followed by the time until it resets: `✦ 42% (2h 13m)`, or with both on `⌚ 42% (2h 13m) · 📅 18% (4d 2h)`. With `claudeLimitsMeter.resetTimeFormat` set to *Reset time*, it is the time it resets at instead: `⌚ 42% (15:40) · 📅 18% (Mon 03:00)`. |
 | `✦ 91%` in yellow | The 5-hour session or the 7-day week (shown or not) has reached 90%. |
-| `🕒 42%` | Claude asked for a pause. The last reading is shown (`🕒 …` before the first one), and the extension retries by itself. |
-| `✦ !` | The stored Claude token has expired. It renews the next time you use Claude Code. |
-| `✦ no login` | No Claude Code login found on this machine. |
-| `✦ ✗` | The check failed; hover for the reason, or see the *Claude Limits Meter* channel in the Output panel. The last reading is kept in the hover. |
-| `✦ …` | The first check is running. Refresh Now shows a spinning icon the same way. |
+| `🕒 42%` | Claude asked for a pause. The last reading is shown, and the extension retries by itself. |
+| `🔑 42%` | The stored Claude token has expired. It renews the next time you use Claude Code. |
+| `👤 –` | No Claude Code login found on this machine. |
+| `⊗ 42%` | The check failed; hover for the reason, or see the *Claude Limits Meter* channel in the Output panel. |
+| `✦ …` | The first check is running. |
+
+Whatever the state, the item keeps the layout your settings ask for, with the state's mark in front of the numbers: with `showWeekly` and `showResetTime` on, an expired token reads `🔑 ⌚ 42% (2h 13m) · 📅 18% (4d 2h)`. The numbers are the last reading, which the hover dates (*Last checked*); a `–` stands for one there is none of yet, or for a window that has reset since that reading was taken. Refresh Now puts a spinning icon in front of the same text until its check is done.
 
 ## Requirements and platforms
 
 - VS Code 1.125 or later.
-- Signed in to [Claude Code](https://code.claude.com) with a Claude account, the kind that has the 5-hour and weekly limits. With only an API key there is no login to read, and the item shows `✦ no login`.
+- Signed in to [Claude Code](https://code.claude.com) with a Claude account, the kind that has the 5-hour and weekly limits. With only an API key there is no login to read, and the item shows `👤 –`.
 - A trusted workspace: the extension does not run in Restricted Mode, because it reads your login and sends it to Anthropic.
 
 The extension runs where your Claude Code login lives (`extensionKind: workspace`), so it works in Remote-SSH, WSL and dev containers as long as you are signed in to Claude Code **on that host**.
