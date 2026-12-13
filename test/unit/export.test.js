@@ -341,9 +341,9 @@ test("switching off in one window leaves the folder to another running window th
   const { files, dir } = makeExport();
   const running = new Set([101, 202]);
   const isUp = (pid) => running.has(pid);
-  assert.equal(await files.hold("/x/cli.js", 101), true, "a first mark, and the launcher");
-  assert.equal(await files.hold("/x/cli.js", 202), true);
-  assert.equal(await files.hold("/x/cli.js", 202), false, "already held: nothing to put back");
+  assert.deepEqual(await files.hold("/x/cli.js", 101), { restored: true, newFolder: true }, "the folder, a first mark and the launcher");
+  assert.deepEqual(await files.hold("/x/cli.js", 202), { restored: true, newFolder: false }, "a second mark");
+  assert.deepEqual(await files.hold("/x/cli.js", 202), { restored: false, newFolder: false }, "already held: nothing to put back");
   await files.publish({ status: "ok", snapshot: SNAPSHOT });
 
   // a window of another profile starts with the setting off: 101 and 202 still have it on
@@ -377,12 +377,12 @@ test("a window's own mark, put back by its last check, does not keep the folder 
 test("a folder another window removed is put back by the next check of a window that has it on", async () => {
   const { files, dir } = makeExport();
   await files.hold("/x/cli.js", 101);
-  assert.equal(await files.hold("/x/cli.js", 101), false);
+  assert.deepEqual(await files.hold("/x/cli.js", 101), { restored: false, newFolder: false });
   await files.remove(); // what a version before the marks did, whoever had the setting on
-  assert.equal(await files.hold("/x/cli.js", 101), true);
+  assert.deepEqual(await files.hold("/x/cli.js", 101), { restored: true, newFolder: true }, "a new folder: a watch on the old one is gone");
   assert.equal(fs.existsSync(files.launcherFile), true);
   fs.rmSync(files.launcherFile);
-  assert.equal(await files.hold("/x/cli.js", 101), true, "the launcher alone");
+  assert.deepEqual(await files.hold("/x/cli.js", 101), { restored: true, newFolder: false }, "the launcher alone");
   assert.match(fs.readFileSync(files.launcherFile, "utf8"), /"\/x\/cli\.js"/);
   assert.deepEqual(fs.readdirSync(files.holdersDir), ["101"]);
   assert.ok(fs.existsSync(dir));
@@ -394,7 +394,7 @@ test("a mark cannot be left in a folder that is not the user's own", { skip: pro
   fs.mkdirSync(elsewhere);
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.symlinkSync(elsewhere, dir);
-  assert.equal(await files.hold("/x/cli.js", 101), false);
+  assert.deepEqual(await files.hold("/x/cli.js", 101), { restored: false, newFolder: false });
   assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 

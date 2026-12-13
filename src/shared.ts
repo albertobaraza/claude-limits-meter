@@ -127,9 +127,10 @@ const WATCH_DEBOUNCE_MS = 150;
  * this one included. It watches the folder, not
  * the file, because a write replaces the file whole and a watch on the old one would be left on a file nobody reads. Returns the
  * function that stops it. Best effort like the rest: a folder that cannot be created or watched means no calls, and the window
- * is no worse off than before (it sees what the others found out at its next check).
+ * is no worse off than before (it sees what the others found out at its next check). `onReady` is called once the watch is
+ * in place: a change made before then is not reported, so a caller that cannot miss one looks for itself at that point.
  */
-export function watchFile(file: string, onChange: () => void, debounceMs = WATCH_DEBOUNCE_MS): () => void {
+export function watchFile(file: string, onChange: () => void, debounceMs = WATCH_DEBOUNCE_MS, onReady?: () => void): () => void {
   const name = path.basename(file);
   let watcher: FSWatcher | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -152,6 +153,7 @@ export function watchFile(file: string, onChange: () => void, debounceMs = WATCH
         timer = setTimeout(onChange, debounceMs);
       });
       watcher.on("error", stop); // e.g. the system's limit of watches: not worth a message
+      onReady?.();
     } catch {
       // no folder, no permission: nothing to watch
     }

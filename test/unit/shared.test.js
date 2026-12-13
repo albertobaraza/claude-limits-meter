@@ -203,6 +203,23 @@ test("a burst of writes is one call, and the file read then holds the last of th
   }
 });
 
+test("a watch says when it is in place, and reports what changes after that", async () => {
+  const { file } = makeStore();
+  let count = 0;
+  let readyAt;
+  const ready = new Promise((resolve) => {
+    const stop = watchFile(file, () => count++, 30, () => {
+      readyAt = count;
+      resolve(stop);
+    });
+  });
+  const stop = await ready;
+  assert.equal(readyAt, 0);
+  fs.writeFileSync(file, "{}");
+  await until("the write after the watch was in place", () => count === 1);
+  stop();
+});
+
 test("another file in the folder is not the shared file", async () => {
   const { file } = makeStore();
   const watching = calls(file);

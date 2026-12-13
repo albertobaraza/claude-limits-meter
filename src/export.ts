@@ -160,12 +160,13 @@ export class UsageExport {
    * somewhere else, or a folder another account made first (possible when `XDG_STATE_HOME` points at a shared place).
    * A folder of the user's that was open to others is closed.
    */
-  private async ownFolder(): Promise<void> {
-    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+  private async ownFolder(): Promise<boolean> {
+    const made = await fs.mkdir(this.dir, { recursive: true, mode: 0o700 }); // the first folder it made, if any
     const info = await fs.lstat(this.dir);
     const uid = process.getuid?.(); // not on Windows, where the profile's own access rules do this
     if (!info.isDirectory() || (uid !== undefined && info.uid !== uid)) throw new Error("not a folder of the user's own");
     await fs.chmod(this.dir, 0o700);
+    return made !== undefined;
   }
 
   /** Replaces a file in the folder whole (see `replaceFile`), once the folder is known to be the user's own. */
@@ -205,13 +206,16 @@ export class UsageExport {
   /**
    * Marks the folder as used by this process, which has the setting on, and puts back the launcher if it is missing.
    * Called when the setting is switched on and at every check after, so that a folder another window removed (a version
-   * before these marks, or one that raced this window at start) comes back by itself. Returns whether something had to be
-   * put back: the mark or the launcher, which also means the folder this window watches for requests may be a new one.
+   * before these marks, or one that raced this window at start) comes back by itself. `restored` says something had to be
+   * put back (the mark, the launcher or the folder); `newFolder`, that the folder itself was made again, so a watch on the
+   * old one sees nothing any more.
    */
-  async hold(cliPath: string, pid = process.pid): Promise<boolean> {
+  async hold(cliPath: string, pid = process.pid): Promise<{ restored: boolean; newFolder: boolean }> {
     let restored = false;
+    let newFolder = false;
     try {
-      await this.ownFolder();
+      newFolder = await this.ownFolder();
+      restored = newFolder;
       await fs.mkdir(this.holdersDir, { mode: 0o700 }).catch((e: { code?: unknown }) => {
         if (e.code !== "EEXIST") throw e;
       });
@@ -222,11 +226,11 @@ export class UsageExport {
         },
       );
     } catch {
-      return false; // best effort, like every write here
+      return { restored: false, newFolder }; // best effort, like every write here
     }
     const launcher = await fs.access(this.launcherFile).then(() => true, () => false);
     if (!launcher) restored = (await this.installLauncher(cliPath)) || restored;
-    return restored;
+    return { restored, newFolder };
   }
 
   /** Takes this process's mark away: it is closing. A mark left by one that died is cleared by the next `letGo`. */

@@ -226,10 +226,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       lastPollAt = Date.now(); // the end, not the start: see `checkAllowedAt`
       if (disposed) return;
       render();
-      if (commandLineHeld && (await exported.hold(cliPath))) {
-        // Another window removed the folder (a version before the marks, or one that raced this one at start).
-        logLine(`Command line: ${exported.dir} was gone, put back`);
-        watchRequests();
+      if (commandLineHeld) {
+        const { restored, newFolder } = await exported.hold(cliPath);
+        // Something removed what this window keeps there (a version before the marks, or a window that raced this one at
+        // start), or the mark could not be written when the setting was switched on.
+        if (restored) logLine(`Command line: ${exported.dir} was not as this window left it, put back`);
+        if (newFolder) watchRequests(); // the watch was on the folder that is gone
       }
       if (commandLineOn) await exported.publish(state);
     })().finally(() => {
@@ -281,9 +283,13 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   }
 
   // ── the command line ──
+  /**
+   * Watches the folder for a program's request. Once the watch is in place it looks for one: a request left before then
+   * (while no window was watching, or while this one was moving its watch to a folder made again) raises no event.
+   */
   function watchRequests() {
     stopWatchingRequests?.();
-    stopWatchingRequests = watchFile(exported.requestFile, () => void answerRequest());
+    stopWatchingRequests = watchFile(exported.requestFile, () => void answerRequest(), undefined, () => void answerRequest());
   }
 
   /** Looks again at a request this window left because it came too soon after its last check (see `answerRequest`). */
@@ -347,7 +353,6 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     watchRequests();
     await inFlight; // a check that began before the setting was on has not written its reading
     if (commandLineOn && !disposed) await exported.publish(state);
-    void answerRequest(); // one left while no window was there to see it
   }
 
   // ── commands ──
