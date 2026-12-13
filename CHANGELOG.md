@@ -4,6 +4,15 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.4] - 2026-12-13
+
+### Changed
+
+- The status bar keeps the layout your settings ask for in every state, not only when a check works. With `claudeLimitsMeter.showWeekly` and `claudeLimitsMeter.showResetTime` on, an expired login now reads `🔑 ⌚ 42% (2h 13m) · 📅 18% (4d 2h)` instead of `✦ !`. The state is the icon in front: a key for an expired login, a person for no login, the clock for a rate limit and an error mark for a failed check, the same icons the hover and the click menu use. The numbers are the last reading, which the hover dates; a `–` stands for one there is none of yet, or for a window that has reset since that reading.
+- The text turns yellow from 90% whenever it shows a number that high, an expired login or a failed check included.
+- Refresh Now puts a spinning icon in front of the text until its check is done, instead of replacing the text with `…`.
+- A screen reader also hears the last reading when the login has expired or a check failed.
+
 ## [0.11.3] - 2026-12-13
 
 ### Fixed
