@@ -479,3 +479,54 @@ test("the usage page is Claude's own settings page, over https, and the click me
   // With no login there is still a usage page to look at, so the entry is not hidden with the readings.
   assert.ok(menuEntries({ status: "noCreds" }, NOW).some((e) => e.action === "openUsage"));
 });
+
+// ── a model's own limit ──
+
+const withModels = (...models) => ({ status: "ok", snapshot: { ...SNAPSHOT, breakdown: { models } } });
+const OPUS_RESET = "2026-01-05T02:00:00+00:00";
+
+test("a model's own weekly limit is a row of the hover and of the menu once that model has been used", () => {
+  const state = withModels({ name: "Opus", pct: 51.9, resetsAt: OPUS_RESET }, { name: "Sonnet", pct: 0 }, { name: "Haiku", pct: 0.9 });
+  const rows = view(state).markdown.split("\n").filter((l) => l.startsWith("| $("));
+  assert.deepEqual(rows, [
+    `| ${SESSION_ICON} Session | · | **42%** | · | 2h 13m | · | ${SESSION_AT} |`,
+    `| ${WEEK_ICON} Weekly | · | **18%** | · | 4d 2h | · | ${WEEK_AT} |`,
+    `| ${WEEK_ICON} Weekly Opus | · | **51%** | · | 4d 2h | · | ${WEEK_AT} |`,
+  ]);
+  const entries = menuEntries(state, NOW);
+  assert.deepEqual(entries.slice(0, 4).map((e) => e.label), [`${SESSION_ICON} Session (5h)`, `${WEEK_ICON} Weekly (7d)`, `${WEEK_ICON} Weekly Opus (7d)`, "$(history) Last checked"]);
+  assert.equal(entries[2].description, `▰▰▰▰▰▱▱▱▱▱ 51%   ⏱ 4d 2h · ${WEEK_AT}`);
+  assert.equal(entries[2].action, undefined, "informational, like the windows' rows");
+});
+
+test("a model nobody used this week has no row: its limit is on the charts' page only", () => {
+  for (const state of [withModels({ name: "Opus", pct: 0, resetsAt: OPUS_RESET }), withModels(), { status: "ok", snapshot: { ...SNAPSHOT, breakdown: { products: [] } } }]) {
+    assert.doesNotMatch(view(state).markdown, /Opus/);
+    assert.equal(view(state).markdown, view({ status: "ok", snapshot: SNAPSHOT }).markdown);
+    assert.deepEqual(menuEntries(state, NOW), menuEntries({ status: "ok", snapshot: SNAPSHOT }, NOW));
+  }
+});
+
+test("a model's limit with no reset of its own takes the week's, and a reading held over still lists it", () => {
+  const state = withModels({ name: "Opus", pct: 7 });
+  assert.match(view(state).markdown, new RegExp(`Weekly Opus \\| · \\| \\*\\*7%\\*\\* \\| · \\| 4d 2h \\| · \\| ${WEEK_AT} \\|`));
+  const held = { ...state, status: "rateLimited", retryAt: NOW + 60_000, rateLimitStreak: 1 };
+  assert.match(view(held).markdown, /Weekly Opus/);
+  assert.ok(menuEntries(held, NOW).some((e) => e.label.includes("Weekly Opus")));
+});
+
+test("a model's limit does not colour the text or change it: they are the two windows'", () => {
+  const state = withModels({ name: "Opus", pct: 99, resetsAt: OPUS_RESET });
+  const plain = view({ status: "ok", snapshot: SNAPSHOT });
+  assert.equal(view(state).warn, false);
+  assert.equal(view(state).text, plain.text);
+  assert.equal(view(state).accessibility, plain.accessibility);
+});
+
+test("a model's name is text from outside: escaped in the hover, and no icon of its choosing in the menu", () => {
+  const state = withModels({ name: "$(trash) [x](command:evil) | **b**", pct: 5, resetsAt: OPUS_RESET });
+  const { markdown } = view(state);
+  assert.deepEqual(markdown.match(/\]\(command:[^)]*\)/g), ["](command:ext.refresh)", "](command:ext.openSettings)"], "no link of its own");
+  assert.match(markdown, /Weekly \\\$\\\(trash\\\) \\\[x\\\]\\\(command:evil\\\) \\\| \\\*\\\*b\\\*\\\* \| · \| \*\*5%\*\*/);
+  assert.equal(menuEntries(state, NOW)[2].label, `${WEEK_ICON} Weekly $ (trash) [x](command:evil) | **b** (7d)`);
+});

@@ -74,7 +74,9 @@ Twelve modules in `src/`, eleven of them with no `vscode` import so plain node t
   100% across the window, or the sentence that says why there is none (`chartMessage`); under them *This week in detail*,
   the last reading's breakdown as meters and thin bars in parts. No script; a Content-Security-Policy that allows only its
   one style block, by nonce, so sizes and colours are SVG attributes and classes, never a `style` attribute.
-- **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings.
+- **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings. Under the two windows,
+  the hover and the menu list a model's own weekly limit only once that model has been used this week (`shownModels`); it
+  never colours or changes the status-bar text.
 - **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `weekday`, `weekdayClock`, `dayClock`,
   `resetMs`, `resetClock`, `duration`, `span`, `timeLeft`), shared by `view.ts`, `chart.ts`, `history.ts` and `cli.ts`.
   `resetMs` is the one place a reset Claude reported is parsed.
@@ -128,7 +130,8 @@ the UI side.
   when `context.extensionMode === Test`, and `testOverrides` throws on any URL that is not `http://` on `127.0.0.1`,
   `localhost` or `[::1]`. The installed extension has no setting or variable that changes where a token goes. The same
   rule holds for `activate()`'s return value (`TestApi`): `undefined` in Production.
-- Anything shown from an error goes through `escapeMarkdown` (the tooltip is trusted Markdown with command links).
+- Anything shown from an error, and any name Claude gave (a model's, a product's), goes through `escapeMarkdown` (the
+  tooltip is trusted Markdown with command links).
 - Windows and macOS are first-class: no shell-outs except `security` through `execFile` (no shell), paths through
   `path`, and no assumption about file modes (`chmod` is a no-op on Windows).
 

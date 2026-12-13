@@ -154,6 +154,7 @@ const checks = {
     assert.equal(item.text, "$(sparkle) 42% DEV");
     assertIn(item.tooltip, "| $(watch) Session | · | **42%** |", "the tooltip");
     assertIn(item.tooltip, "| $(calendar) Weekly | · | **13%** |", "the tooltip");
+    assertIn(item.tooltip, "| $(calendar) Weekly Opus | · | **16%** |", "the tooltip");
     assertIn(item.tooltip, "Last checked", "the tooltip");
 
     const [sent, ...rest] = await requests();
