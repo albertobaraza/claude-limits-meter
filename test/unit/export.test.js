@@ -2,7 +2,7 @@
 // fresh reading and the launcher.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execChild } = require("./child.js");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -272,7 +272,7 @@ test("the launcher runs the command it was written for, from any folder", async 
   let status = 0;
   let out = "";
   try {
-    out = execFileSync(process.execPath, [files.launcherFile, "--max-5h", "90"], { encoding: "utf8", cwd: os.tmpdir() });
+    out = execChild(process.execPath, [files.launcherFile, "--max-5h", "90"], { encoding: "utf8", cwd: os.tmpdir() });
   } catch (e) {
     status = e.status;
     out = e.stdout;
@@ -285,7 +285,7 @@ test("a launcher whose extension is gone says so and cannot tell, instead of a s
   const { files, root } = makeExport();
   await files.installLauncher(path.join(root, "gone", "cli.js"));
   assert.throws(
-    () => execFileSync(process.execPath, [files.launcherFile], { encoding: "utf8", stdio: "pipe" }),
+    () => execChild(process.execPath, [files.launcherFile], { encoding: "utf8", stdio: "pipe" }),
     (e) => {
       assert.equal(e.status, 2);
       assert.match(e.stderr, /updated or removed/);
@@ -301,7 +301,7 @@ test("a launcher whose command fails to start says so, not that the extension is
   fs.writeFileSync(cli, "this is not javascript (");
   await files.installLauncher(cli);
   assert.throws(
-    () => execFileSync(process.execPath, [files.launcherFile], { encoding: "utf8", stdio: "pipe" }),
+    () => execChild(process.execPath, [files.launcherFile], { encoding: "utf8", stdio: "pipe" }),
     (e) => {
       assert.equal(e.status, 2);
       assert.match(e.stderr, /could not start/);

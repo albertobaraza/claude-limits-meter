@@ -1,7 +1,7 @@
 // The commit convention (CONTRIBUTING.md), as enforced by the commit-msg hook and by CI.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync, spawnSync } = require("node:child_process");
+const { execChild, spawnChild } = require("./child.js");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -48,9 +48,9 @@ test("as a commit-msg hook: exit 0 for a good message file, 1 for a bad one", ()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "msg-"));
   const file = path.join(dir, "COMMIT_EDITMSG");
   fs.writeFileSync(file, "feat: fine\n");
-  assert.equal(spawnSync("node", [SCRIPT, file]).status, 0);
+  assert.equal(spawnChild("node", [SCRIPT, file]).status, 0);
   fs.writeFileSync(file, "nope\n");
-  const bad = spawnSync("node", [SCRIPT, file], { encoding: "utf8" });
+  const bad = spawnChild("node", [SCRIPT, file], { encoding: "utf8" });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /subject must look like/);
 });
@@ -58,12 +58,12 @@ test("as a commit-msg hook: exit 0 for a good message file, 1 for a bad one", ()
 test("with --range: checks every commit in a throwaway repository", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-"));
   const git = (...args) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
+    execChild("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
   git("init", "-q", "-b", "main");
   git("commit", "-q", "--allow-empty", "-m", "chore: base");
   git("commit", "-q", "--allow-empty", "-m", "feat: good one");
   git("commit", "-q", "--allow-empty", "-m", "oops not conventional");
-  const run = (range) => spawnSync("node", [SCRIPT, "--range", range], { cwd: dir, encoding: "utf8" });
+  const run = (range) => spawnChild("node", [SCRIPT, "--range", range], { cwd: dir, encoding: "utf8" });
   assert.equal(run("HEAD~2..HEAD~1").status, 0);
   const bad = run("HEAD~2..HEAD");
   assert.equal(bad.status, 1);
@@ -71,5 +71,5 @@ test("with --range: checks every commit in a throwaway repository", () => {
 });
 
 test("usage error without arguments", () => {
-  assert.equal(spawnSync("node", [SCRIPT]).status, 2);
+  assert.equal(spawnChild("node", [SCRIPT]).status, 2);
 });
