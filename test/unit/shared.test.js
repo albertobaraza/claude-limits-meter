@@ -28,6 +28,17 @@ test("a record written is read back as it was, for the login it was written for"
   assert.deepEqual(await store.read("login-a"), record);
 });
 
+test("a reading's breakdown of the week is read back with it, and one that is not a breakdown is dropped alone", async () => {
+  const { store, file } = makeStore();
+  const breakdown = { models: [{ name: "Opus", pct: 51, ofWeek: 26 }], products: [{ name: "Claude Code", share: 100, ofWeek: 65 }] };
+  await store.write("login-a", { snapshot: { ...SNAPSHOT, breakdown } });
+  assert.deepEqual(await store.read("login-a"), { snapshot: { ...SNAPSHOT, breakdown } });
+
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...raw, snapshot: { ...SNAPSHOT, breakdown: { models: [{ name: 7, pct: "x" }] } } }));
+  assert.deepEqual(await store.read("login-a"), { snapshot: SNAPSHOT });
+});
+
 test("the charts' history is written and read back with the record, and alone it is still a record", async () => {
   const { store, file } = makeStore();
   const history = { fiveHour: { resetsAt: 2_000_000, runs: [{ from: 1_000_000, to: 1_060_000, pct: 36, gap: false }] } };

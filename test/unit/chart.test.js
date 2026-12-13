@@ -141,6 +141,98 @@ test("the page is centred in the tab", () => {
   assert.match(chartPage({ nonce: "n", now: 0 }), /body \{[^}]*max-width: 900px; margin: 0 auto; \}/);
 });
 
+// ── the week in detail ──
+
+const WEEK_ISO = new Date(WEEK_RESET).toISOString();
+const reading = (breakdown, over = {}) => ({
+  fiveHour: 10,
+  fiveHourReset: new Date(RESET).toISOString(),
+  sevenDay: 43,
+  sevenDayReset: WEEK_ISO,
+  checkedAt: START + HOUR,
+  breakdown,
+  ...over,
+});
+const detailOf = (snapshot, now = START + HOUR) => chartPage({ nonce: "n", snapshot, now }).match(/<h2>This week in detail<\/h2>.*<\/div>(?=<p class="note">)/)?.[0];
+const PRODUCTS = [
+  { name: "Claude Code", share: 91, ofWeek: 39 },
+  { name: "Chats", share: 3, ofWeek: 1 },
+  { name: "Cowork", share: 6, ofWeek: 3 },
+  { name: "Other", share: 0, ofWeek: 0 },
+];
+/** The parts of a split, as "class name share ofWeek", from the table under its bar. */
+const rowsOf = (html, title) =>
+  [...html.match(new RegExp(`<h3>${title}</h3>.*?</table>`))[0].matchAll(/<rect class="(\w+)" width="10"[^>]*\/><\/svg>([^<]*)<\/td><td>([^<]*)<\/td><td>([^<]*)<\/td>/g)].map((m) => m.slice(1).join(" "));
+
+test("the week in detail shows a model's own limit as a meter, with its reset", () => {
+  const detail = detailOf(reading({ models: [{ name: "Opus", pct: 51, resetsAt: WEEK_ISO }, { name: "Sonnet", pct: 95 }, { name: "Haiku", pct: 0 }] }));
+  assert.match(detail, /<p class="sub">43% of the weekly limit used, as Claude reported it at \d\d:\d\d\.<\/p>/);
+  assert.match(detail, /<h3>Model limits<\/h3>/);
+  assert.match(detail, /<span>Opus<\/span><span>51%<\/span><\/p><svg class="bar"[^>]*aria-label="Opus: 51% of its own limit"><rect class="track" width="300"[^>]*\/><rect class="s1" width="153" /);
+  assert.match(detail, /<p class="sub">Resets \w{3} \d\d:\d\d, in 3d 4h\.<\/p>/);
+  assert.match(detail, /<span>Sonnet<\/span><span>95%<\/span>.*?<rect class="full" width="285"[^>]*\/><\/svg><\/div>/, "near its limit, and no reset given");
+  assert.match(detail, /<span>Haiku<\/span><span>0%<\/span><\/p><svg[^>]*><rect class="track"[^>]*\/><\/svg>/, "nothing used: the track alone");
+  assert.doesNotMatch(detail, /Usage by/, "no share given: nothing to split");
+});
+
+test("the week's usage is split by model when a limit says how much of the week it is, the rest as other models", () => {
+  const detail = detailOf(reading({ models: [{ name: "Opus", pct: 51, ofWeek: 26 }, { name: "Sonnet", pct: 5 }] }));
+  assert.deepEqual(rowsOf(detail, "Usage by model"), ["s1 Opus 60% 26%", "rest Other models 40% 17%"]);
+  assert.match(detail, /aria-label="Usage by model: Opus 60%, Other models 40%"/);
+  assert.match(detail, /<title>Opus: 60% of the usage, 26% of the weekly limit<\/title>/);
+  // one model for all of it: the rest is nothing, and nothing is drawn for it
+  assert.deepEqual(rowsOf(detailOf(reading({ models: [{ name: "Opus", pct: 90, ofWeek: 43 }] })), "Usage by model"), ["s1 Opus 100% 43%"]);
+  // numbers that do not fit the week's total, or no usage to split: no split
+  assert.doesNotMatch(detailOf(reading({ models: [{ name: "Opus", pct: 90, ofWeek: 60 }] })), /Usage by model/);
+  assert.doesNotMatch(detailOf(reading({ models: [{ name: "Opus", pct: 0, ofWeek: 0 }] }, { sevenDay: 0 })), /Usage by model/);
+});
+
+test("the week's usage is split by product: a part for each that used something, widths by share, colours by Claude's order", () => {
+  const detail = detailOf(reading({ products: PRODUCTS }));
+  assert.deepEqual(rowsOf(detail, "Usage by product"), ["s1 Claude Code 91% 39%", "s2 Chats 3% 1%", "s3 Cowork 6% 3%"]);
+  const bar = detail.match(/<svg class="bar" viewBox="0 0 300 8" preserveAspectRatio="none" role="img" aria-label="Usage by product: Claude Code 91%, Chats 3%, Cowork 6%">(.*?)<\/svg>/)[1];
+  const rects = [...bar.matchAll(/<rect class="(\w+)" x="([\d.]+)" width="([\d.]+)"/g)].map((m) => [m[1], Number(m[2]), Number(m[3])]);
+  assert.deepEqual(rects.map((r) => r[0]), ["s1", "s2", "s3"]);
+  const end = rects[2][1] + rects[2][2];
+  assert.ok(Math.abs(end - 300) < 0.5, `the parts fill the bar: ${end}`);
+  assert.ok(rects[0][2] > 250 && rects[1][2] >= 2 && rects[2][2] > rects[1][2], "by share, and the smallest still to be seen");
+  assert.ok(Math.abs(rects[1][1] - (rects[0][2] + 2)) < 0.11, "a gap between two parts");
+  // a product at zero keeps its place in the order, so the others keep their colours
+  const fewer = detailOf(reading({ products: [PRODUCTS[0], { name: "Chats", share: 0, ofWeek: 0 }, PRODUCTS[2]] }));
+  assert.deepEqual(rowsOf(fewer, "Usage by product"), ["s1 Claude Code 91% 39%", "s3 Cowork 6% 3%"]);
+});
+
+test("a split has five colours: what is past them, and what Claude calls other, is one grey part", () => {
+  const products = [...Array.from({ length: 7 }, (_, i) => ({ name: `P${i + 1}`, share: 10, ofWeek: 4 })), { name: "Other", share: 30, ofWeek: 12 }];
+  assert.deepEqual(rowsOf(detailOf(reading({ products })), "Usage by product"), [
+    "s1 P1 10% 4%",
+    "s2 P2 10% 4%",
+    "s3 P3 10% 4%",
+    "s4 P4 10% 4%",
+    "s5 P5 10% 4%",
+    "rest Other 50% 20%",
+  ]);
+  const other = [{ name: "Claude Code", share: 80, ofWeek: 30 }, { name: "Other", share: 20, ofWeek: 13 }];
+  assert.deepEqual(rowsOf(detailOf(reading({ products: other })), "Usage by product"), ["s1 Claude Code 80% 30%", "rest Other 20% 13%"]);
+});
+
+test("the week in detail is left out when the reading says nothing of it, or its week is over", () => {
+  const snapshot = reading({ models: [{ name: "Opus", pct: 51 }], products: PRODUCTS });
+  assert.ok(detailOf(snapshot));
+  assert.equal(detailOf(reading(undefined)), undefined);
+  assert.equal(detailOf(reading({ products: [{ name: "Other", share: 0, ofWeek: 0 }] })), undefined, "nothing used anywhere");
+  assert.equal(detailOf(snapshot, WEEK_RESET + 1), undefined);
+  assert.equal(detailOf({ ...snapshot, sevenDayReset: null }), undefined);
+  assert.doesNotMatch(chartPage({ nonce: "n", message: "No login", snapshot, now: START }), /This week in detail/);
+});
+
+test("a name Claude gave is escaped wherever the page shows it", () => {
+  const evil = `<img src=x onerror=1>"&`;
+  const page = chartPage({ nonce: "n", snapshot: reading({ models: [{ name: evil, pct: 5, ofWeek: 5 }], products: [{ name: evil, share: 100, ofWeek: 43 }] }), now: START + HOUR });
+  assert.doesNotMatch(page, /<img|onerror=1>"/);
+  assert.ok(page.split("&lt;img src=x onerror=1&gt;&quot;&amp;").length > 6, "in the meter, both bars and both tables");
+});
+
 test("a reading over 100% stretches the scale instead of leaving the chart", () => {
   const svg = chartSvg("fiveHour", series(run(START, START + HOUR, 120)), START + HOUR);
   assert.match(svg, /<text class="axis" x="34" y="\d+(\.\d)?" text-anchor="end">100%<\/text>/);

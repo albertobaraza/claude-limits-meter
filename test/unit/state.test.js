@@ -54,6 +54,17 @@ test("a good reading becomes the ok state with both windows and the time it was 
   });
 });
 
+test("what the answer says about the week beyond its total is kept with the reading, and left out when it says nothing", async () => {
+  const limit = { group: "weekly", percent: 51, resets_at: "2026-01-03T00:00:00+00:00", scope: { model: { display_name: "Opus" } } };
+  const rows = [{ display_name: "Claude Code", percent: 100, percent_of_limit: 65 }];
+  const next = await check(client({ usage: { ...USAGE, limits: [limit], seven_day_breakdown: { rows } } }), INITIAL_STATE);
+  assert.deepEqual(next.snapshot.breakdown, {
+    models: [{ name: "Opus", pct: 51, resetsAt: "2026-01-03T00:00:00+00:00" }],
+    products: [{ name: "Claude Code", share: 100, ofWeek: 65 }],
+  });
+  assert.equal("breakdown" in (await check(client(), INITIAL_STATE)).snapshot, false);
+});
+
 test("a failed check keeps the old reading with the time it was taken, not the time of the failure", async () => {
   const old = { fiveHour: 10, sevenDay: 20, checkedAt: 111 };
   const next = await check(client({ usageError: new Error("offline") }), { status: "ok", snapshot: old }, () => {}, () => 999);

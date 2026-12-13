@@ -36,7 +36,8 @@ about as often as one and all show the same numbers:
   included. Following the others sends no request.
 - *Refresh Now* still asks for a fresh reading unless another window took one in the last 10 seconds.
 
-The file holds the last reading, the readings of the current 5-hour and 7-day windows (for *Show Usage Charts*: a new
+The file holds the last reading (with what it said about the week beyond its total: the limits models have of their own
+and the week's usage by product, for *This week in detail* under the charts), the readings of the current 5-hour and 7-day windows (for *Show Usage Charts*: a new
 point only when the percentage changes or after a gap, and a window's points are dropped when Claude reports a new
 window, so it never grows past one window's worth), the time a `429` says to wait until, and a one-way fingerprint of the login (a truncated
 SHA-256 of the access token, so a reading is never shown for another account). It holds **no token**, it is readable by you

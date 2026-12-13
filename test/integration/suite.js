@@ -39,8 +39,8 @@ const requests = () => control("GET", "log");
 const forgetRequests = () => control("DELETE", "log");
 
 const inHours = (h) => new Date(Date.now() + h * 3_600_000).toISOString();
-const reading = (fiveHour, sevenDay) =>
-  usageBody({ fiveHour, sevenDay, fiveHourResets: inHours(2), sevenDayResets: inHours(72) });
+const reading = (fiveHour, sevenDay, detail = false) =>
+  usageBody({ fiveHour, sevenDay, fiveHourResets: inHours(2), sevenDayResets: inHours(72), detail });
 
 /**
  * Waits for the item to show `text` (a string, or a pattern its text matches): what arrives with no check of ours, because
@@ -147,7 +147,7 @@ const checks = {
 
   async "a reading shows the session on the bar and both windows in the tooltip"() {
     writeLogin(home());
-    await answer(200, { body: reading(42.7, 13) });
+    await answer(200, { body: reading(42.7, 13, true) });
     await forgetRequests();
 
     const item = await checked();
@@ -172,6 +172,10 @@ const checks = {
     assertIn(page, "<svg", "the page");
     assertIn(page, "42% at", "the page");
     assertIn(page, "Weekly (7d)", "the page");
+    assertIn(page, "This week in detail", "the page");
+    assertIn(page, "<span>Opus</span><span>16%</span>", "the page's model limits");
+    assertIn(page, "Other models</td><td>38%</td><td>5%</td>", "the page's usage by model");
+    assertIn(page, "Claude Code</td><td>80%</td><td>10%</td>", "the page's usage by product");
     assert.doesNotMatch(page, /<script/i, "the page runs no script");
     assertIn(page, "default-src 'none'", "the page's Content-Security-Policy");
     assert.deepEqual(await requests(), [], "the charts never ask for a reading");

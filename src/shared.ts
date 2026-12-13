@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { parseBreakdown } from "./breakdown";
 import { parseHistory, type History } from "./history";
 import type { Snapshot } from "./state";
 import { isNumber, isObject, replaceFile } from "./util";
@@ -62,6 +63,8 @@ function parseSnapshot(x: unknown): Snapshot | undefined {
   const snapshot: Snapshot = { fiveHour: x.fiveHour, sevenDay: x.sevenDay, checkedAt: x.checkedAt };
   if (typeof x.fiveHourReset === "string" || x.fiveHourReset === null) snapshot.fiveHourReset = x.fiveHourReset;
   if (typeof x.sevenDayReset === "string" || x.sevenDayReset === null) snapshot.sevenDayReset = x.sevenDayReset;
+  const breakdown = parseBreakdown(x.breakdown);
+  if (breakdown) snapshot.breakdown = breakdown;
   return snapshot;
 }
 

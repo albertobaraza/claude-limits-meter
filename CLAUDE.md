@@ -43,7 +43,7 @@ from here without stripping them first**, or it installs into the developer's ow
 
 ## Architecture
 
-Eleven modules in `src/`, ten of them with no `vscode` import so plain node tests them:
+Twelve modules in `src/`, eleven of them with no `vscode` import so plain node tests them:
 
 - **`claude.ts`**: where the login is read from (macOS Keychain, then `~/.claude/.credentials.json`; the file only on
   Linux, Windows, WSL and remote hosts), the opt-in token renewal, the usage request, and finding Claude Code's OAuth
@@ -66,8 +66,14 @@ Eleven modules in `src/`, ten of them with no `vscode` import so plain node test
   only when the percentage changes or after a silence longer than `maxGapMs`), dropped as soon as Claude reports a new
   window, so it is bounded. `check()` adds the reading it takes to the shared record; nothing here ever asks for one.
   `carriedOver()` is what a renewed token keeps of the history the token before left.
+- **`breakdown.ts`**: what a reading says about the week beyond its total, when Claude gives it (`breakdownOf`): the weekly
+  limits models have of their own and the week's usage by product. Optional and undocumented, so anything not in the shape
+  it reads is left out; names are text from outside, cut to one short line here and escaped where shown. Kept on the
+  `Snapshot` (and so in the shared file, through `parseBreakdown`), never as history.
 - **`chart.ts`**: that history as a page of SVG line charts (`chartPage`), each against the dashed steady pace from 0% to
-  100% across the window, or the sentence that says why there is none (`chartMessage`). No script; a Content-Security-Policy that allows only its one style block, by nonce.
+  100% across the window, or the sentence that says why there is none (`chartMessage`); under them *This week in detail*,
+  the last reading's breakdown as meters and thin bars in parts. No script; a Content-Security-Policy that allows only its
+  one style block, by nonce, so sizes and colours are SVG attributes and classes, never a `style` attribute.
 - **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings.
 - **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `weekday`, `weekdayClock`, `dayClock`,
   `resetMs`, `resetClock`, `duration`, `span`, `timeLeft`), shared by `view.ts`, `chart.ts`, `history.ts` and `cli.ts`.
@@ -140,7 +146,7 @@ drives the real window with `playwright-core`, a dev dependency. `test/ui/Docker
 `test/live/` is not a test but the same pieces made to look at: `scripts/run.sh` starts `compose.yml` (code-server with the
 packaged `.vsix`, and `mock/`, the fake API over TLS under the real hostnames as compose network aliases, trusted through
 `NODE_EXTRA_CA_CERTS`, plus a control page). The extension there is the unmodified Production build, so it needs none of the
-test seam. It shares nothing with the host but two loopback ports: never mount `~/.claude` into it. A change to `claude.ts`, `state.ts`, `view.ts`, `history.ts`, `chart.ts`, `export.ts` or `cli.ts` comes with
+test seam. It shares nothing with the host but two loopback ports: never mount `~/.claude` into it. A change to `claude.ts`, `state.ts`, `view.ts`, `history.ts`, `breakdown.ts`, `chart.ts`, `export.ts` or `cli.ts` comes with
 a test; the coverage gate in CI fails below the thresholds. There is no linter: `tsc` in strict mode is the static check.
 
 ## Conventions
