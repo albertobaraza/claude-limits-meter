@@ -115,7 +115,7 @@ Good to know:
 - A program can make the extension ask Claude at most once a minute, the same pace as the status bar's own checks, and never while Claude is asking it to wait.
 - The command reads that folder and nothing else. It never reads your Claude login and never uses the network: only the extension does.
 - If you would rather read the file yourself, the reading is in `usage.json` in that folder: `checkedAt`, and `percent` and `resetsAt` for `fiveHour` and `sevenDay`.
-- Switching the setting off removes the folder. Uninstalling the extension while it is on leaves the folder behind: delete it by hand.
+- Switching the setting off removes the folder, unless another VS Code window still has it on (a window of a profile with settings of its own): then it stays for that window, and goes when the last one switches it off. Uninstalling the extension while it is on leaves the folder behind: delete it by hand.
 
 ## When Claude asks you to wait
 
