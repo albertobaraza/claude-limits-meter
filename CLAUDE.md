@@ -82,7 +82,9 @@ Twelve modules in `src/`, eleven of them with no `vscode` import so plain node t
   `resetMs` is the one place a reset Claude reported is parsed.
 - **`util.ts`**: `isObject`/`isNumber` for untrusted JSON and `replaceFile` (write-then-rename under an unguessable
   temporary name, `tmpName`), used by `shared.ts` and `export.ts`; `claude.ts` writes the login back with a rename of its
-  own, under the same `tmpName`. Node built-ins only.
+  own, under the same `tmpName`. `replaceFile` renames with `renameOver`: Windows refuses to replace a file while any
+  program has it open, a reader included, so a refusal of that kind is tried again for two thirds of a second. Node
+  built-ins only.
 - **`export.ts`**: what other programs on the machine may read and ask for, when the user switched on `commandLine`
   (off by default, user-only): `stateDir()` (the platform's state folder, not VS Code's storage) and `UsageExport`, the
   three files in it: `usage.json` (the reading alone, written after every check, removed with no login), `refresh-request`
@@ -142,7 +144,8 @@ the UI side.
 `suite.js` runs inside the extension host with no framework, walking the one live extension through the states the API
 can put it in (no login, 200, 429, 401, 500, renewal, another window's reading or 429, a program's request) and reading the status-bar item through
 `TestApi` (whose `checkNow()` forgets the shared file unless told not to: the suite plays another window by writing it, and a program by
-leaving a request). It writes fake logins only inside the throwaway HOME (`assertThrowaway` in `common.js`), and `homeEnv` puts the
+leaving a request). Under a check that fails it prints what the extension logged meanwhile (`TestApi.logLines`): CI keeps no
+Output channel. It writes fake logins only inside the throwaway HOME (`assertThrowaway` in `common.js`), and `homeEnv` puts the
 command line's folder inside it on every system. `test/ui/` installs the packaged `.vsix` (a
 Production build: no DEV marker, no `TestApi`, so only states that need no network: no login and an expired one) and
 drives the real window with `playwright-core`, a dev dependency. `test/ui/Dockerfile` is the clean room for both.
