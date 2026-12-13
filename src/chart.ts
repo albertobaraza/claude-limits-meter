@@ -164,18 +164,22 @@ export function summary(key: WindowKey, series: Series): string {
 }
 
 /**
- * The readings as a table: a row each time the usage changed, at the first reading that showed it, and a row for each
- * stretch nobody checked that the chart shows as one.
+ * The readings as a table: a row each time the usage changed, at the first reading that showed it. A stretch nobody checked
+ * has no row: the chart draws it, and here it is the time between two rows.
  */
 function readingsTable(key: WindowKey, series: Series): string {
   const rows: string[] = [];
   series.runs.forEach((r, i) => {
-    const prev = series.runs[i - 1];
-    const broken = prev !== undefined && brokenBetween(key, prev, r);
-    if (broken) rows.push(`<tr class="gap"><td colspan="2">No readings ${esc(when(prev.to, key))}–${esc(when(r.from, key))}</td></tr>`);
-    if (!prev || broken || r.pct !== prev.pct) rows.push(`<tr><td>${esc(when(r.from, key))}</td><td>${pct(r.pct)}</td></tr>`);
+    if (r.pct !== series.runs[i - 1]?.pct) rows.push(`<tr><td>${esc(when(r.from, key))}</td><td>${pct(r.pct)}</td></tr>`);
   });
   return `<details><summary>Readings</summary><table><thead><tr><th>Time</th><th>Used</th></tr></thead><tbody>${rows.join("")}</tbody></table></details>`;
+}
+
+/** Whether the chart of `series` draws a dotted line somewhere: a stretch nobody checked, long enough to show. */
+function hasShownGap(key: WindowKey, series: Series | undefined): boolean {
+  const start = (series?.resetsAt ?? 0) - WINDOW_MS[key];
+  const runs = series?.runs.filter((r) => r.to >= start) ?? [];
+  return runs.some((r, i) => i > 0 && brokenBetween(key, runs[i - 1], r));
 }
 
 export interface ChartPageInput {
@@ -194,10 +198,10 @@ export interface ChartPageInput {
 const CSS = `
 :root { --usage: #d97757; }
 body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground);
-  padding: 0 20px 20px; max-width: 900px; }
+  padding: 0 20px 20px; max-width: 900px; margin: 0 auto; }
 h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 4px; }
 h2 { font-size: 1.1em; font-weight: 600; margin: 24px 0 2px; }
-.sub, .note, .axis, .gap td { color: var(--vscode-descriptionForeground); }
+.sub, .note, .axis { color: var(--vscode-descriptionForeground); }
 .sub { margin: 0 0 8px; }
 .note { margin: 24px 0 0; font-size: 0.9em; }
 svg { width: 100%; height: auto; display: block; overflow: visible; }
@@ -222,11 +226,12 @@ table { border-collapse: collapse; margin-top: 4px; }
 td, th { padding: 2px 12px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
 `;
 
-const LEGEND =
+/** What the lines are. The dotted one is named only on a page that draws one. */
+const legend = (dotted: boolean) =>
   `<div class="legend">` +
   `<span><svg viewBox="0 0 24 10"><line class="usage" x1="2" y1="5" x2="22" y2="5"/></svg>Used</span>` +
   `<span><svg viewBox="0 0 24 10"><line class="pace" x1="0" y1="5" x2="24" y2="5"/></svg>Steady pace to 100% at the reset</span>` +
-  `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` +
+  (dotted ? `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` : "") +
   `</div>`;
 
 /** One window's part of the page. `reset` is the last reading's (NaN when it gave none), for a window with no readings kept. */
@@ -270,7 +275,7 @@ export function chartPage(input: ChartPageInput): string {
     body = `<p class="empty">${esc(input.message)}</p>`;
   } else {
     body =
-      LEGEND +
+      legend(hasShownGap("fiveHour", history.fiveHour) || hasShownGap("sevenDay", history.sevenDay)) +
       section("fiveHour", history.fiveHour, resetMs(input.snapshot?.fiveHourReset), now) +
       section("sevenDay", history.sevenDay, resetMs(input.snapshot?.sevenDayReset), now) +
       `<p class="note">Drawn from the checks the status bar already makes, while a VS Code window is focused: this page never ` +

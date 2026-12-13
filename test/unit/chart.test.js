@@ -109,7 +109,7 @@ test("a chart with no readings draws neither a line nor an area", () => {
   assert.match(svg, /class="pace"/);
 });
 
-test("the readings table has a row each time the usage changed, and one for each long stretch with no readings", () => {
+test("the readings table has a row each time the usage changed, and none for a stretch with no readings", () => {
   const at = (m) => START + m * MIN;
   const runs = [
     run(at(0), at(5), 0),
@@ -120,10 +120,25 @@ test("the readings table has a row each time the usage changed, and one for each
   ];
   const page = chartPage({ nonce: "n", history: { fiveHour: series(...runs) }, now: at(60) });
   const table = page.match(/<summary>Readings<\/summary><table>.*?<\/table>/)[0];
-  const cells = [...table.matchAll(/<tr( class="gap")?><td[^>]*>([^<]*)<\/td>(?:<td>([^<]*)<\/td>)?<\/tr>/g)].map((m) => (m[1] ? "gap" : m[3]));
-  assert.deepEqual(cells, ["0%", "1%", "2%", "gap", "2%"]);
+  const cells = [...table.matchAll(/<tr><td>[^<]*<\/td><td>([^<]*)<\/td><\/tr>/g)].map((m) => m[1]);
+  assert.deepEqual(cells, ["0%", "1%", "2%"], "the 2% read again after the gap is not a change");
+  assert.equal(table.match(/<tr>/g).length, 4, "the header, and nothing but those rows");
   assert.match(table, /<tr><td>\d\d:\d\d<\/td><td>1%<\/td><\/tr>/, "one time, not a range");
-  assert.match(table, /<td colspan="2">No readings \d\d:\d\d–\d\d:\d\d<\/td>/);
+  assert.doesNotMatch(page, /No readings \d/);
+});
+
+test("the legend names the dotted line only on a page that draws one", () => {
+  const at = (m) => START + m * MIN;
+  const page = (...runs) => chartPage({ nonce: "n", history: { fiveHour: series(...runs) }, now: at(120) });
+  const dotted = /class="across"[^>]*\/><\/svg>No readings for a while/;
+  assert.match(page(run(at(0), at(5), 0), run(at(60), at(61), 2, true)), dotted);
+  assert.doesNotMatch(page(run(at(0), at(5), 0), run(at(6), at(61), 2)), dotted);
+  assert.doesNotMatch(page(run(at(0), at(5), 0), run(at(8), at(61), 2, true)), dotted, "3 minutes: too short to draw");
+  assert.match(page(run(at(0), at(5), 0)), />Used<\/span>.*Steady pace to 100% at the reset<\/span><\/div>/);
+});
+
+test("the page is centred in the tab", () => {
+  assert.match(chartPage({ nonce: "n", now: 0 }), /body \{[^}]*max-width: 900px; margin: 0 auto; \}/);
 });
 
 test("a reading over 100% stretches the scale instead of leaving the chart", () => {
