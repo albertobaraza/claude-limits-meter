@@ -69,7 +69,11 @@ can switch it on: a workspace's `.vscode/settings.json` is ignored for it.
   ask Claude more often than the status bar's own checks do.
 - The command reads the folder and nothing else: no login, no network. If VS Code is not running nobody answers, and the
   command takes its request back after `--wait` seconds so that it is not answered hours later.
-- Switching the setting off removes the three files, and the folder if nothing else is in it.
+- Each VS Code window that has the setting on leaves an empty file named after its process id in `holders/`. Switching
+  the setting off removes the three files, and the folder if nothing else is in it, unless one of those processes is
+  still running: a window of another profile, with settings of its own, that still has the setting on. A file left by a
+  window that is gone counts for nothing. A window that has the setting on puts the folder back at its next check if it
+  was removed anyway.
 
 ## When the token expires
 

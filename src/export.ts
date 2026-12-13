@@ -1,6 +1,8 @@
 // What the extension leaves for other programs on this machine, when `claudeLimitsMeter.commandLine` is on: a script, or a
 // coding agent that wants to know whether there is room before it starts a long job. Three files in one folder: the last
-// reading, a request for a fresh one, and a launcher for the command in cli.ts. Free of any `vscode` import, so it is
+// reading, a request for a fresh one, and a launcher for the command in cli.ts. Beside them, a mark for each VS Code
+// window that has the setting on, so that one with it off (another profile, with settings of its own) leaves the folder to
+// them instead of removing it. Free of any `vscode` import, so it is
 // unit-tested with plain node, and of any import of claude.ts: nothing here, or in the command, can read a login.
 //
 // It is not the file the windows share (shared.ts). That one lives in VS Code's storage folder, whose path depends on the
@@ -20,7 +22,25 @@ const CLAIM_FILE = "refresh-request.taken";
 /** A claim this old was left by a window that died while taking a request: nobody holds one for more than an instant. */
 const STALE_CLAIM_MS = 10_000;
 const LAUNCHER_FILE = "claude-limits.cjs";
+/** One empty file in it for each extension host that has the setting on, named after its process id. */
+const HOLDERS_DIR = "holders";
+const PID_NAME = /^[1-9]\d{0,9}$/;
 const VERSION = 1;
+
+/**
+ * Whether the process with this id is running. Every holder runs on this machine, where the folder is, so the system can
+ * say. A process of another user's (`process.kill` refused with EPERM) is not one of ours: its id was reused, so the holder
+ * is gone.
+ */
+export function isRunning(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false; // 0 and negatives stand for process groups, not a process
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** What decides where the folder is. Passed in so that every platform's rule is tested on any one of them. */
 export interface Place {
@@ -119,12 +139,19 @@ export class UsageExport {
   /** Held by the window taking a request, for as long as it takes to remove it (see `claimRequest`). */
   readonly claimFile: string;
   readonly launcherFile: string;
+  /** Where each extension host that has the setting on leaves its mark (see `hold`). */
+  readonly holdersDir: string;
 
   constructor(readonly dir: string) {
     this.usageFile = path.join(dir, USAGE_FILE);
     this.requestFile = path.join(dir, REQUEST_FILE);
     this.claimFile = path.join(dir, CLAIM_FILE);
     this.launcherFile = path.join(dir, LAUNCHER_FILE);
+    this.holdersDir = path.join(dir, HOLDERS_DIR);
+  }
+
+  private holderFile(pid: number): string {
+    return path.join(this.holdersDir, String(pid));
   }
 
   /**
@@ -133,12 +160,13 @@ export class UsageExport {
    * somewhere else, or a folder another account made first (possible when `XDG_STATE_HOME` points at a shared place).
    * A folder of the user's that was open to others is closed.
    */
-  private async ownFolder(): Promise<void> {
-    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+  private async ownFolder(): Promise<boolean> {
+    const made = await fs.mkdir(this.dir, { recursive: true, mode: 0o700 }); // the first folder it made, if any
     const info = await fs.lstat(this.dir);
     const uid = process.getuid?.(); // not on Windows, where the profile's own access rules do this
     if (!info.isDirectory() || (uid !== undefined && info.uid !== uid)) throw new Error("not a folder of the user's own");
     await fs.chmod(this.dir, 0o700);
+    return made !== undefined;
   }
 
   /** Replaces a file in the folder whole (see `replaceFile`), once the folder is known to be the user's own. */
@@ -173,6 +201,72 @@ export class UsageExport {
   /** Writes the launcher that runs `cliPath`, the command inside the installed extension. */
   async installLauncher(cliPath: string): Promise<boolean> {
     return this.replace(this.launcherFile, launcherSource(cliPath), 0o700);
+  }
+
+  /**
+   * Marks the folder as used by this process, which has the setting on, and puts back the launcher if it is missing.
+   * Called when the setting is switched on and at every check after, so that a folder another window removed (a version
+   * before these marks, or one that raced this window at start) comes back by itself. `restored` says something had to be
+   * put back (the mark, the launcher or the folder); `newFolder`, that the folder itself was made again, so a watch on the
+   * old one sees nothing any more.
+   */
+  async hold(cliPath: string, pid = process.pid): Promise<{ restored: boolean; newFolder: boolean }> {
+    let restored = false;
+    let newFolder = false;
+    try {
+      newFolder = await this.ownFolder();
+      restored = newFolder;
+      await fs.mkdir(this.holdersDir, { mode: 0o700 }).catch((e: { code?: unknown }) => {
+        if (e.code !== "EEXIST") throw e;
+      });
+      await fs.writeFile(this.holderFile(pid), "", { flag: "wx", mode: 0o600 }).then(
+        () => (restored = true),
+        (e: { code?: unknown }) => {
+          if (e.code !== "EEXIST") throw e;
+        },
+      );
+    } catch {
+      return { restored: false, newFolder }; // best effort, like every write here
+    }
+    const launcher = await fs.access(this.launcherFile).then(() => true, () => false);
+    if (!launcher) restored = (await this.installLauncher(cliPath)) || restored;
+    return { restored, newFolder };
+  }
+
+  /** Takes this process's mark away: it is closing. A mark left by one that died is cleared by the next `letGo`. */
+  async release(pid = process.pid): Promise<void> {
+    await fs.rm(this.holderFile(pid), { force: true }).catch(() => {});
+  }
+
+  /**
+   * The setting is off for this process: it takes its mark away, and removes the folder unless another running process
+   * still has the setting on (a window of another profile whose settings are its own). Returns whether it was removed.
+   */
+  async letGo(pid = process.pid, running: (pid: number) => boolean = isRunning): Promise<boolean> {
+    await this.release(pid);
+    if (await this.heldByOthers(pid, running)) return false;
+    await this.remove();
+    return true;
+  }
+
+  /**
+   * Whether a running process other than `self` holds the folder. A mark that is not a running process's is cleared on the
+   * way. `self`'s own is skipped: one a check of its own put back a moment ago is not a reason to keep the folder.
+   */
+  private async heldByOthers(self: number, running: (pid: number) => boolean): Promise<boolean> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.holdersDir);
+    } catch {
+      return false;
+    }
+    let held = false;
+    for (const name of names) {
+      if (name === String(self)) continue;
+      if (PID_NAME.test(name) && running(Number(name))) held = true;
+      else await fs.rm(path.join(this.holdersDir, name), { recursive: true, force: true }).catch(() => {});
+    }
+    return held;
   }
 
   /**
@@ -211,11 +305,15 @@ export class UsageExport {
     }
   }
 
-  /** The setting was switched off: removes the three files, and the folder if nothing else is in it. */
+  /**
+   * Removes the three files and the marks, and the folder if nothing else is in it, whoever holds it. Switching the setting
+   * off goes through `letGo`, which leaves the folder to the windows that still have it on.
+   */
   async remove(): Promise<void> {
     for (const file of [this.usageFile, this.requestFile, this.claimFile, this.launcherFile]) {
       await fs.rm(file, { force: true }).catch(() => {});
     }
+    await fs.rm(this.holdersDir, { recursive: true, force: true }).catch(() => {});
     await fs.rmdir(this.dir).catch(() => {});
   }
 

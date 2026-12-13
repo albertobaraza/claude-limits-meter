@@ -79,6 +79,9 @@ Eleven modules in `src/`, ten of them with no `vscode` import so plain node test
   (off by default, user-only): `stateDir()` (the platform's state folder, not VS Code's storage) and `UsageExport`, the
   three files in it: `usage.json` (the reading alone, written after every check, removed with no login), `refresh-request`
   (left by a program, taken by exactly one window) and `claude-limits.cjs` (a launcher for `cli.ts`, rewritten at start).
+  Beside them `holders/`, one empty file per extension host with the setting on, named after its process id: switching
+  off (`letGo`) removes the folder only when no other running process holds it, so one profile cannot take the folder
+  from another's windows, and a window that holds it puts it back at its next check (`hold`).
 - **`cli.ts`**: the `claude-limits` command, shipped as `out/cli.js`: prints the reading and answers with its exit status
   (0 room, 1 a limit is reached, 2 cannot tell). `--fresh` leaves a request and waits for the usage file to change. `run()`
   takes the folder, the clock and the streams as arguments, which is how the tests drive it.

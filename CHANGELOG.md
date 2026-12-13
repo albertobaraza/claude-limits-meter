@@ -4,6 +4,12 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3] - 2026-12-13
+
+### Fixed
+
+- With VS Code profiles that keep settings of their own, opening a window of a profile with `claudeLimitsMeter.commandLine` off removed the folder that windows of another profile, with it on, were using: `claude-limits` lost its reading and stopped getting fresh ones until those windows were restarted. The folder now stays while any running VS Code window has the setting on, and is removed when the last one switches it off. If it is removed anyway, a window that has the setting on puts it back at its next check.
+
 ## [0.11.2] - 2026-12-13
 
 ### Changed
