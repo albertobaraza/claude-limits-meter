@@ -20,7 +20,7 @@ All notable changes to this extension are documented here, following
 
 ### Fixed
 
-- On Windows, a reading was lost when a program was reading the file it had to be written to at that very moment: Windows does not let a file be replaced while it is open. `claude-limits --fresh`, which reads the file again and again while it waits, could wait its whole time and give up although the extension had taken the fresh reading; a reading could also fail to reach your other VS Code windows and the usage charts. The extension now tries again until the file is free.
+- On Windows, a reading was lost when a program was reading the file it had to be written to at that very moment: Windows does not let a file be replaced while it is open. `claude-limits --fresh`, which reads the file again and again while it waits, could wait its whole time and give up although the extension had taken the fresh reading; a reading could also fail to reach your other VS Code windows and the usage charts. The extension now tries again for a moment, until the file is free.
 
 ## [0.11.4] - 2026-12-13
 
