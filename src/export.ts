@@ -184,18 +184,18 @@ export class UsageExport {
   /**
    * Makes the usage file say what the status bar knows after a check: a reading newer than the one in the file is written
    * (another window may have written a newer one meanwhile), and with no login at all the file is removed, because the
-   * reading it holds was for a login that is gone.
+   * reading it holds was for a login that is gone. `false` when the file could not be made to say so: a program reading it
+   * goes on seeing the reading before, which is worth a line in the log.
    */
-  async publish(state: { status: Status; snapshot?: Snapshot }): Promise<void> {
+  async publish(state: { status: Status; snapshot?: Snapshot }): Promise<boolean> {
     if (state.status === "noCreds") {
-      await fs.rm(this.usageFile, { force: true }).catch(() => {});
-      return;
+      return fs.rm(this.usageFile, { force: true }).then(() => true, () => false);
     }
     const snapshot = state.snapshot;
-    if (!snapshot) return;
+    if (!snapshot) return true;
     const current = await this.read();
-    if (current && Date.parse(current.checkedAt) >= snapshot.checkedAt) return;
-    await this.replace(this.usageFile, `${JSON.stringify(toUsage(snapshot), null, 2)}\n`, 0o600);
+    if (current && Date.parse(current.checkedAt) >= snapshot.checkedAt) return true;
+    return this.replace(this.usageFile, `${JSON.stringify(toUsage(snapshot), null, 2)}\n`, 0o600);
   }
 
   /** Writes the launcher that runs `cliPath`, the command inside the installed extension. */

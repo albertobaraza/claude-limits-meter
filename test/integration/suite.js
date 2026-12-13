@@ -549,15 +549,26 @@ const checks = {
   },
 };
 
+/**
+ * What the extension wrote to its Output channel from `since` (epoch ms) on, as lines to print under a failed check. A run
+ * in CI leaves no channel to open afterwards, and what the extension said while the check ran is often the whole answer.
+ */
+function logSince(since) {
+  const lines = (api?.logLines?.() ?? []).filter((line) => Date.parse(line.slice(0, line.indexOf(" "))) >= since);
+  if (!lines.length) return "       the extension logged nothing meanwhile";
+  return ["       the extension's log meanwhile:", ...lines.map((line) => `         ${line}`)].join("\n");
+}
+
 async function run() {
   let failed = 0;
   for (const [name, check] of Object.entries(checks)) {
+    const began = Date.now();
     try {
       await check();
       console.log(`  ok   ${name}`);
     } catch (err) {
       failed++;
-      console.error(`  FAIL ${name}\n       ${err && err.message}`);
+      console.error(`  FAIL ${name}\n       ${err && err.message}\n${logSince(began)}`);
     }
   }
   if (failed) throw new Error(`${failed} of ${Object.keys(checks).length} integration checks failed`);

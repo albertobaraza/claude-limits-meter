@@ -52,7 +52,12 @@ export interface TestApi {
   ageLastCheck(ms: number): void;
   /** The page the charts' tab shows, or `undefined` while it is closed. */
   chartsPage(): string | undefined;
+  /** The last lines written to the Output channel, oldest first: a test run has no channel to read when a step fails. */
+  logLines(): string[];
 }
+
+/** How many log lines a build that is not the installed extension keeps for `TestApi.logLines`. */
+const LOG_LINES_KEPT = 500;
 
 export function activate(context: vscode.ExtensionContext): TestApi | undefined {
   // Anything but the installed extension (F5, --extensionDevelopmentPath, the test host) says so on screen.
@@ -75,7 +80,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
 
   const cfg = () => vscode.workspace.getConfiguration(SETTINGS);
   const intervalMs = () => pollIntervalMs(cfg().get<unknown>("pollIntervalSeconds"));
-  const logLine = (message: string) => log.appendLine(`${new Date().toISOString()} ${message}`);
+  const logged: string[] = [];
+  const logLine = (message: string) => {
+    const line = `${new Date().toISOString()} ${message}`;
+    log.appendLine(line);
+    if (dev && logged.push(line) > LOG_LINES_KEPT) logged.shift();
+  };
 
   // What the other windows of this machine found out, so that all of them together ask the API about as often as one.
   // The extension's storage folder is on the machine that runs the extension, where the login is.
@@ -235,11 +245,16 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         if (restored) logLine(`Command line: ${exported.dir} was not as this window left it, put back`);
         if (newFolder) watchRequests(); // the watch was on the folder that is gone
       }
-      if (commandLineOn) await exported.publish(state);
+      if (commandLineOn) await publishUsage();
     })().finally(() => {
       inFlight = undefined;
     });
     return inFlight;
+  }
+
+  /** Makes the usage file say what this window shows (see `UsageExport.publish`), and says so in the log when it could not. */
+  async function publishUsage() {
+    if (!(await exported.publish(state))) logLine(`Command line: could not write ${exported.usageFile}, which keeps the reading before`);
   }
 
   /** How long until a check that keeps `gapMs` after the last one may reach the API; 0 or less when it may now. */
@@ -354,7 +369,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     logLine(installed ? `Command line switched on: ${exported.launcherFile}` : `Could not write ${exported.launcherFile}`);
     watchRequests();
     await inFlight; // a check that began before the setting was on has not written its reading
-    if (commandLineOn && !disposed) await exported.publish(state);
+    if (commandLineOn && !disposed) await publishUsage();
   }
 
   // ── commands ──
@@ -463,6 +478,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       lastPollAt -= ms;
     },
     chartsPage: () => charts?.webview.html,
+    logLines: () => [...logged],
   };
 }
 
