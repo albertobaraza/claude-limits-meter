@@ -43,7 +43,7 @@ from here without stripping them first**, or it installs into the developer's ow
 
 ## Architecture
 
-Eleven modules in `src/`, ten of them with no `vscode` import so plain node tests them:
+Twelve modules in `src/`, eleven of them with no `vscode` import so plain node tests them:
 
 - **`claude.ts`**: where the login is read from (macOS Keychain, then `~/.claude/.credentials.json`; the file only on
   Linux, Windows, WSL and remote hosts), the opt-in token renewal, the usage request, and finding Claude Code's OAuth
@@ -66,15 +66,25 @@ Eleven modules in `src/`, ten of them with no `vscode` import so plain node test
   only when the percentage changes or after a silence longer than `maxGapMs`), dropped as soon as Claude reports a new
   window, so it is bounded. `check()` adds the reading it takes to the shared record; nothing here ever asks for one.
   `carriedOver()` is what a renewed token keeps of the history the token before left.
+- **`breakdown.ts`**: what a reading says about the week beyond its total, when Claude gives it (`breakdownOf`): the weekly
+  limits models have of their own and the week's usage by product. Optional and undocumented, so anything not in the shape
+  it reads is left out; names are text from outside, cut to one short line here and escaped where shown. Kept on the
+  `Snapshot` (and so in the shared file, through `parseBreakdown`), never as history.
 - **`chart.ts`**: that history as a page of SVG line charts (`chartPage`), each against the dashed steady pace from 0% to
-  100% across the window, or the sentence that says why there is none (`chartMessage`). No script; a Content-Security-Policy that allows only its one style block, by nonce.
-- **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings.
+  100% across the window, or the sentence that says why there is none (`chartMessage`); under them *This week in detail*,
+  the last reading's breakdown as meters and thin bars in parts. No script; a Content-Security-Policy that allows only its
+  one style block, by nonce, so sizes and colours are SVG attributes and classes, never a `style` attribute.
+- **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings. Under the two windows,
+  the hover and the menu list a model's own weekly limit only once that model has been used this week (`shownModels`); it
+  never colours or changes the status-bar text.
 - **`format.ts`**: how numbers and times are written (`bar`, `pct`, `clockTime`, `weekday`, `weekdayClock`, `dayClock`,
   `resetMs`, `resetClock`, `duration`, `span`, `timeLeft`), shared by `view.ts`, `chart.ts`, `history.ts` and `cli.ts`.
   `resetMs` is the one place a reset Claude reported is parsed.
 - **`util.ts`**: `isObject`/`isNumber` for untrusted JSON and `replaceFile` (write-then-rename under an unguessable
   temporary name, `tmpName`), used by `shared.ts` and `export.ts`; `claude.ts` writes the login back with a rename of its
-  own, under the same `tmpName`. Node built-ins only.
+  own, under the same `tmpName`. `replaceFile` renames with `renameOver`: Windows refuses to replace a file while any
+  program has it open, a reader included, so a refusal of that kind is tried again for two thirds of a second. Node
+  built-ins only.
 - **`export.ts`**: what other programs on the machine may read and ask for, when the user switched on `commandLine`
   (off by default, user-only): `stateDir()` (the platform's state folder, not VS Code's storage) and `UsageExport`, the
   three files in it: `usage.json` (the reading alone, written after every check, removed with no login), `refresh-request`
@@ -122,7 +132,8 @@ the UI side.
   when `context.extensionMode === Test`, and `testOverrides` throws on any URL that is not `http://` on `127.0.0.1`,
   `localhost` or `[::1]`. The installed extension has no setting or variable that changes where a token goes. The same
   rule holds for `activate()`'s return value (`TestApi`): `undefined` in Production.
-- Anything shown from an error goes through `escapeMarkdown` (the tooltip is trusted Markdown with command links).
+- Anything shown from an error, and any name Claude gave (a model's, a product's), goes through `escapeMarkdown` (the
+  tooltip is trusted Markdown with command links).
 - Windows and macOS are first-class: no shell-outs except `security` through `execFile` (no shell), paths through
   `path`, and no assumption about file modes (`chmod` is a no-op on Windows).
 
@@ -133,14 +144,15 @@ the UI side.
 `suite.js` runs inside the extension host with no framework, walking the one live extension through the states the API
 can put it in (no login, 200, 429, 401, 500, renewal, another window's reading or 429, a program's request) and reading the status-bar item through
 `TestApi` (whose `checkNow()` forgets the shared file unless told not to: the suite plays another window by writing it, and a program by
-leaving a request). It writes fake logins only inside the throwaway HOME (`assertThrowaway` in `common.js`), and `homeEnv` puts the
+leaving a request). Under a check that fails it prints what the extension logged meanwhile (`TestApi.logLines`): CI keeps no
+Output channel. It writes fake logins only inside the throwaway HOME (`assertThrowaway` in `common.js`), and `homeEnv` puts the
 command line's folder inside it on every system. `test/ui/` installs the packaged `.vsix` (a
 Production build: no DEV marker, no `TestApi`, so only states that need no network: no login and an expired one) and
 drives the real window with `playwright-core`, a dev dependency. `test/ui/Dockerfile` is the clean room for both.
 `test/live/` is not a test but the same pieces made to look at: `scripts/run.sh` starts `compose.yml` (code-server with the
 packaged `.vsix`, and `mock/`, the fake API over TLS under the real hostnames as compose network aliases, trusted through
 `NODE_EXTRA_CA_CERTS`, plus a control page). The extension there is the unmodified Production build, so it needs none of the
-test seam. It shares nothing with the host but two loopback ports: never mount `~/.claude` into it. A change to `claude.ts`, `state.ts`, `view.ts`, `history.ts`, `chart.ts`, `export.ts` or `cli.ts` comes with
+test seam. It shares nothing with the host but two loopback ports: never mount `~/.claude` into it. A change to `claude.ts`, `state.ts`, `view.ts`, `history.ts`, `breakdown.ts`, `chart.ts`, `export.ts` or `cli.ts` comes with
 a test; the coverage gate in CI fails below the thresholds. There is no linter: `tsc` in strict mode is the static check.
 
 ## Conventions

@@ -1,7 +1,10 @@
 // The usage charts: one line chart for each limit window, drawn as SVG in a page with no script, from the readings
 // history.ts kept. Each chart runs from the window's start to its reset, with a dashed line from 0% to 100% across it: the
-// steady pace that uses the whole limit exactly at the reset. Pure strings, free of any `vscode` import.
+// steady pace that uses the whole limit exactly at the reset. Under them, what the last reading said about the week beyond
+// its total (breakdown.ts): the limits models have of their own, and the week's usage by model and by product. Pure strings,
+// free of any `vscode` import.
 
+import type { Breakdown, ModelLimit } from "./breakdown";
 import { clockTime, dayClock, duration, pct, resetMs, weekday, weekdayClock } from "./format";
 import { WINDOW_MS, current, type History, type Run, type Series, type WindowKey } from "./history";
 import type { Snapshot, State } from "./state";
@@ -164,18 +167,135 @@ export function summary(key: WindowKey, series: Series): string {
 }
 
 /**
- * The readings as a table: a row each time the usage changed, at the first reading that showed it, and a row for each
- * stretch nobody checked that the chart shows as one.
+ * The readings as a table: a row each time the usage changed, at the first reading that showed it. A stretch nobody checked
+ * has no row: the chart draws it, and here it is the time between two rows.
  */
 function readingsTable(key: WindowKey, series: Series): string {
   const rows: string[] = [];
   series.runs.forEach((r, i) => {
-    const prev = series.runs[i - 1];
-    const broken = prev !== undefined && brokenBetween(key, prev, r);
-    if (broken) rows.push(`<tr class="gap"><td colspan="2">No readings ${esc(when(prev.to, key))}–${esc(when(r.from, key))}</td></tr>`);
-    if (!prev || broken || r.pct !== prev.pct) rows.push(`<tr><td>${esc(when(r.from, key))}</td><td>${pct(r.pct)}</td></tr>`);
+    if (r.pct !== series.runs[i - 1]?.pct) rows.push(`<tr><td>${esc(when(r.from, key))}</td><td>${pct(r.pct)}</td></tr>`);
   });
   return `<details><summary>Readings</summary><table><thead><tr><th>Time</th><th>Used</th></tr></thead><tbody>${rows.join("")}</tbody></table></details>`;
+}
+
+/** Whether the chart of `series` draws a dotted line somewhere: a stretch nobody checked, long enough to show. */
+function hasShownGap(key: WindowKey, series: Series | undefined): boolean {
+  const start = (series?.resetsAt ?? 0) - WINDOW_MS[key];
+  const runs = series?.runs.filter((r) => r.to >= start) ?? [];
+  return runs.some((r, i) => i > 0 && brokenBetween(key, runs[i - 1], r));
+}
+
+// ── the week in detail ──
+
+/** The widths of the thin bars, in SVG units: the page stretches them to the width they are given. */
+const BAR_W = 300;
+const BAR_H = 8;
+const SEG_GAP = 2;
+/** The narrowest a part that used something is drawn, so it can be seen and hovered. */
+const SEG_MIN = 2;
+/** The parts with a colour of their own; past these the rest is drawn, and listed, as one. */
+const MAX_COLOURS = 5;
+
+/** One part of the week's usage: its share of what was used, and the same in points of the weekly limit. */
+interface Part {
+  name: string;
+  share: number;
+  ofWeek: number;
+  /** Whatever has no name of its own: drawn grey, after the named parts. */
+  rest?: boolean;
+}
+
+/** `parts` as at most `MAX_COLOURS` named ones in their order, and one for everything else. */
+function folded(parts: Part[], restName: string): Part[] {
+  const named = parts.filter((p) => !p.rest).slice(0, MAX_COLOURS);
+  const others = parts.filter((p) => !named.includes(p));
+  if (!others.length) return named;
+  const sum = (f: (p: Part) => number) => others.reduce((a, p) => a + f(p), 0);
+  const name = others.length === 1 ? others[0].name : restName;
+  return [...named, { name, share: sum((p) => p.share), ofWeek: sum((p) => p.ofWeek), rest: true }];
+}
+
+/**
+ * The week's usage by model, from the limits that say how much of the weekly limit they account for, or `undefined` when
+ * none does or the numbers do not fit (more than the week's total): then there is nothing to split.
+ */
+function modelParts(models: ModelLimit[], week: number): Part[] | undefined {
+  const named = models.flatMap((m) => (m.ofWeek === undefined ? [] : [{ name: m.name, ofWeek: m.ofWeek }]));
+  const used = named.reduce((a, m) => a + m.ofWeek, 0);
+  if (!named.length || !(week > 0) || used > Math.trunc(week) + 1) return undefined;
+  const parts: Part[] = named.map((m) => ({ ...m, share: Math.min(100, Math.round((100 * m.ofWeek) / week)) }));
+  const share = Math.max(0, 100 - parts.reduce((a, p) => a + p.share, 0));
+  return [...parts, { name: "Other models", share, ofWeek: Math.max(0, Math.trunc(week) - used), rest: true }];
+}
+
+/** A split of the week's usage: a thin bar in parts and, under it, each part's name and numbers. A part at zero has neither. */
+function split(title: string, all: Part[], restName: string): string {
+  const parts = folded(all, restName);
+  const shown = parts.map((p, i) => ({ ...p, cls: p.rest ? "rest" : `s${i + 1}` })).filter((p) => p.share > 0 || p.ofWeek > 0);
+  const total = shown.reduce((a, p) => a + p.share, 0);
+  if (!shown.length || !(total > 0)) return "";
+  const room = BAR_W - SEG_GAP * (shown.length - 1) - SEG_MIN * shown.length;
+  let at = 0;
+  const rects = shown.map((p) => {
+    const w = SEG_MIN + (room * p.share) / total;
+    const label = `${p.name}: ${pct(p.share)} of the usage, ${pct(p.ofWeek)} of the weekly limit`;
+    const rect = `<rect class="${p.cls}" x="${n(at)}" width="${n(w)}" height="${BAR_H}" rx="2"><title>${esc(label)}</title></rect>`;
+    at += w + SEG_GAP;
+    return rect;
+  });
+  const aria = `${title}: ${shown.map((p) => `${p.name} ${pct(p.share)}`).join(", ")}`;
+  const rows = shown.map(
+    (p) =>
+      `<tr><td><svg class="sw" viewBox="0 0 10 10" aria-hidden="true"><rect class="${p.cls}" width="10" height="10" rx="2"/></svg>` +
+      `${esc(p.name)}</td><td>${pct(p.share)}</td><td>${pct(p.ofWeek)}</td></tr>`,
+  );
+  return (
+    `<section><h3>${esc(title)}</h3>` +
+    `<svg class="bar" viewBox="0 0 ${BAR_W} ${BAR_H}" preserveAspectRatio="none" role="img" aria-label="${esc(aria)}">${rects.join("")}</svg>` +
+    `<table class="parts"><thead><tr><th></th><th>Share</th><th>Of weekly limit</th></tr></thead>` +
+    `<tbody>${rows.join("")}</tbody></table></section>`
+  );
+}
+
+/** The limits models have of their own: a meter each, against its own allowance, and when it resets. */
+function modelMeters(models: ModelLimit[], now: number): string {
+  if (!models.length) return "";
+  const meters = models.map((m) => {
+    const fill = (BAR_W * Math.min(100, Math.max(0, m.pct))) / 100;
+    const reset = resetMs(m.resetsAt);
+    return (
+      `<div class="limit"><p class="head"><span>${esc(m.name)}</span><span>${pct(m.pct)}</span></p>` +
+      `<svg class="bar" viewBox="0 0 ${BAR_W} ${BAR_H}" preserveAspectRatio="none" role="img" aria-label="${esc(`${m.name}: ${pct(m.pct)} of its own limit`)}">` +
+      `<rect class="track" width="${BAR_W}" height="${BAR_H}" rx="2"/>` +
+      (fill > 0 ? `<rect class="${m.pct >= WARN_PCT ? "full" : "s1"}" width="${n(Math.max(SEG_MIN, fill))}" height="${BAR_H}" rx="2"/>` : "") +
+      `</svg>` +
+      (reset > now ? `<p class="sub">Resets ${esc(dayClock(reset, now))}, in ${duration(reset - now)}.</p>` : "") +
+      `</div>`
+    );
+  });
+  return `<section><h3>Model limits</h3>${meters.join("")}</section>`;
+}
+
+/**
+ * What the last reading said about the week beyond its total, or nothing when it said nothing, or the week it was about is
+ * over. Claude gives these as they stand, so there is no line to draw: only the last reading's numbers.
+ */
+function weekDetail(snapshot: Snapshot | undefined, now: number): string {
+  const breakdown: Breakdown | undefined = snapshot?.breakdown;
+  if (!snapshot || !breakdown || !(resetMs(snapshot.sevenDayReset) > now)) return "";
+  const models = breakdown.models ?? [];
+  const byModel = modelParts(models, snapshot.sevenDay);
+  const blocks = [
+    modelMeters(models, now),
+    byModel ? split("Usage by model", byModel, "Other models") : "",
+    split("Usage by product", (breakdown.products ?? []).map((p) => ({ ...p, rest: p.name.toLowerCase() === "other" })), "Other"),
+  ].filter((b) => b);
+  if (!blocks.length) return "";
+  return (
+    `<h2>This week in detail</h2>` +
+    `<p class="sub">${pct(snapshot.sevenDay)} of the weekly limit used, as Claude reported it at ${esc(dayClock(snapshot.checkedAt, now))}.</p>` +
+    `<div class="detail">${blocks.join("")}</div>`
+  );
 }
 
 export interface ChartPageInput {
@@ -190,14 +310,18 @@ export interface ChartPageInput {
   now: number;
 }
 
-// Claude's own orange for the usage: it reads on light and dark themes alike (3:1 against white and against black).
+// Claude's own orange for the usage: it reads on light and dark themes alike (3:1 against white and against black). The
+// parts of a split take it first, then four more hues, stepped for the light and for the dark themes (VS Code says which on
+// the body), in an order that keeps neighbours apart for colour-blind readers too; the table under each bar names them.
 const CSS = `
-:root { --usage: #d97757; }
+:root { --usage: #d97757; --s2: #257de0; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; }
+body.vscode-dark, body.vscode-high-contrast:not(.vscode-high-contrast-light) { --s2: #338ced; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; }
 body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground);
-  padding: 0 20px 20px; max-width: 900px; }
+  padding: 0 20px 20px; max-width: 900px; margin: 0 auto; }
 h1 { font-size: 1.3em; font-weight: 600; margin: 16px 0 4px; }
 h2 { font-size: 1.1em; font-weight: 600; margin: 24px 0 2px; }
-.sub, .note, .axis, .gap td { color: var(--vscode-descriptionForeground); }
+h3 { font-size: 1em; font-weight: 600; margin: 12px 0 6px; }
+.sub, .note, .axis, .parts th { color: var(--vscode-descriptionForeground); }
 .sub { margin: 0 0 8px; }
 .note { margin: 24px 0 0; font-size: 0.9em; }
 svg { width: 100%; height: auto; display: block; overflow: visible; }
@@ -220,13 +344,29 @@ summary { cursor: pointer; user-select: none; width: fit-content; color: var(--v
 summary:hover { color: var(--vscode-textLink-activeForeground); }
 table { border-collapse: collapse; margin-top: 4px; }
 td, th { padding: 2px 12px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
+.detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 40px; align-items: start; }
+.detail section { min-width: 0; }
+svg.bar { height: 8px; overflow: hidden; }
+svg.sw { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+.s1 { fill: var(--usage); } .s2 { fill: var(--s2); } .s3 { fill: var(--s3); } .s4 { fill: var(--s4); } .s5 { fill: var(--s5); }
+.rest { fill: var(--vscode-descriptionForeground); fill-opacity: 0.5; }
+.track { fill: var(--usage); fill-opacity: 0.18; }
+.full { fill: var(--vscode-charts-red, #e5484d); }
+.parts { width: 100%; margin-top: 6px; }
+.parts th { font-weight: normal; font-size: 0.9em; }
+.parts td, .parts th { white-space: nowrap; }
+.parts td + td, .parts th + th { text-align: right; padding: 2px 0 2px 12px; width: 1%; }
+.limit { margin: 0 0 10px; }
+.limit .head { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+.limit .sub { margin: 4px 0 0; font-size: 0.9em; }
 `;
 
-const LEGEND =
+/** What the lines are. The dotted one is named only on a page that draws one. */
+const legend = (dotted: boolean) =>
   `<div class="legend">` +
   `<span><svg viewBox="0 0 24 10"><line class="usage" x1="2" y1="5" x2="22" y2="5"/></svg>Used</span>` +
   `<span><svg viewBox="0 0 24 10"><line class="pace" x1="0" y1="5" x2="24" y2="5"/></svg>Steady pace to 100% at the reset</span>` +
-  `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` +
+  (dotted ? `<span><svg viewBox="0 0 24 10"><line class="across" x1="2" y1="5" x2="22" y2="5"/></svg>No readings for a while</span>` : "") +
   `</div>`;
 
 /** One window's part of the page. `reset` is the last reading's (NaN when it gave none), for a window with no readings kept. */
@@ -260,7 +400,10 @@ export function chartMessage(state: State): string | undefined {
   }
 }
 
-/** The whole page: both charts, or `message` when there is nothing to draw. No script; one style block, by nonce. */
+/**
+ * The whole page: both charts and the week in detail, or `message` when there is nothing to draw. No script; one style
+ * block, by nonce.
+ */
 export function chartPage(input: ChartPageInput): string {
   const { nonce, now } = input;
   const history = current(input.history, now);
@@ -270,9 +413,10 @@ export function chartPage(input: ChartPageInput): string {
     body = `<p class="empty">${esc(input.message)}</p>`;
   } else {
     body =
-      LEGEND +
+      legend(hasShownGap("fiveHour", history.fiveHour) || hasShownGap("sevenDay", history.sevenDay)) +
       section("fiveHour", history.fiveHour, resetMs(input.snapshot?.fiveHourReset), now) +
       section("sevenDay", history.sevenDay, resetMs(input.snapshot?.sevenDayReset), now) +
+      weekDetail(input.snapshot, now) +
       `<p class="note">Drawn from the checks the status bar already makes, while a VS Code window is focused: this page never ` +
       `asks for a reading. A window's line is cleared when it resets.` +
       (input.snapshot ? ` Last checked ${clockTime(input.snapshot.checkedAt)}.` : "") +

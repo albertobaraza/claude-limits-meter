@@ -24,10 +24,36 @@ const FAKE_TOKENS = {
   renewedRefresh: "fake-renewed-refresh-token",
 };
 
-/** A reading the usage endpoint can answer with. `resets` are ISO timestamps. */
-const usageBody = ({ fiveHour, sevenDay, fiveHourResets, sevenDayResets }) => ({
+/**
+ * What the real endpoint says about the week beyond its total, made up from the week's usage: a limit of a model's own
+ * (with its part of the weekly limit) and the week's usage by product.
+ */
+const weekDetail = (sevenDay, sevenDayResets) => ({
+  limits: [
+    { kind: "weekly_all", group: "weekly", percent: sevenDay, resets_at: sevenDayResets, scope: null },
+    {
+      kind: "weekly_scoped",
+      group: "weekly",
+      percent: Math.min(100, Math.round(sevenDay * 1.2)),
+      resets_at: sevenDayResets,
+      scope: { model: { id: null, display_name: "Opus" }, surface: null },
+    },
+  ],
+  weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: Math.round(sevenDay * 0.6), allowance_percent_of_weekly: 50 }],
+  seven_day_breakdown: {
+    rows: [
+      { key: "claude_code", display_name: "Claude Code", percent: 80, percent_of_limit: Math.round(sevenDay * 0.8) },
+      { key: "chat", display_name: "Chats", percent: 20, percent_of_limit: Math.round(sevenDay * 0.2) },
+      { key: "other", display_name: "Other", percent: 0, percent_of_limit: 0 },
+    ],
+  },
+});
+
+/** A reading the usage endpoint can answer with. `resets` are ISO timestamps. With `detail`, the week's detail too. */
+const usageBody = ({ fiveHour, sevenDay, fiveHourResets, sevenDayResets, detail = false }) => ({
   five_hour: { utilization: fiveHour, resets_at: fiveHourResets },
   seven_day: { utilization: sevenDay, resets_at: sevenDayResets },
+  ...(detail ? weekDetail(sevenDay, sevenDayResets) : {}),
 });
 
 function readBody(req) {
@@ -70,6 +96,7 @@ function createFakeApi({ onRequest = () => {}, script: initialScript } = {}) {
         sevenDay,
         fiveHourResets: inMinutes(fiveHourResetsInMinutes),
         sevenDayResets: inMinutes(sevenDayResetsInMinutes),
+        detail: true,
       }),
     };
   }

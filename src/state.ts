@@ -1,6 +1,7 @@
 // What the status bar is showing and how one check turns the previous state into the next.
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
+import { breakdownOf, type Breakdown } from "./breakdown";
 import { HttpError, SafeError, type ClaudeClient } from "./claude";
 import { addReading, carriedOver, maxGapMs } from "./history";
 import { loginId, type SharedRecord, type SharedStore } from "./shared";
@@ -13,6 +14,8 @@ export interface Snapshot {
   sevenDayReset?: string | null;
   /** When (epoch ms) this reading was taken, so the tooltip and menu can say how old the numbers are. */
   checkedAt: number;
+  /** What Claude said about the week beyond its total (limits by model, usage by product), when it said anything. */
+  breakdown?: Breakdown;
 }
 
 /**
@@ -325,6 +328,8 @@ export async function check(
       sevenDayReset: data.seven_day?.resets_at,
       checkedAt: now(),
     };
+    const breakdown = breakdownOf(data);
+    if (breakdown) reading.breakdown = breakdown;
     if (sharing) {
       // No history under this token: what another one left is carried on where it is plainly these windows (a renewal).
       const before = other?.history ?? carriedOver(other ? other.carried : await sharing.store.left(), reading);

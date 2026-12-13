@@ -73,7 +73,7 @@ test("a reading becomes a usage file with no trace of the login", () => {
 test("a reading published is read back, in a folder made for it and readable by the user alone", async () => {
   const { files, dir } = makeExport();
   assert.equal(await files.read(), undefined, "no folder yet");
-  await files.publish({ status: "ok", snapshot: SNAPSHOT });
+  assert.equal(await files.publish({ status: "ok", snapshot: SNAPSHOT }), true);
   assert.deepEqual(await files.read(), USAGE);
   assert.deepEqual(fs.readdirSync(dir), ["usage.json"], "no temporary file is left behind");
   if (process.platform !== "win32") {
@@ -95,14 +95,14 @@ test("the same reading is written once, a newer one replaces it, and a failure k
   await files.publish({ status: "ok", snapshot: SNAPSHOT });
   const marked = { ...USAGE, fiveHour: { ...USAGE.fiveHour, percent: 99 } };
   fs.writeFileSync(files.usageFile, JSON.stringify(marked));
-  await files.publish({ status: "ok", snapshot: SNAPSHOT });
+  assert.equal(await files.publish({ status: "ok", snapshot: SNAPSHOT }), true, "nothing to write is not a failure");
   assert.deepEqual(await files.read(), marked, "the reading already in the file is not written again");
 
   const newer = { ...SNAPSHOT, fiveHour: 50, checkedAt: SNAPSHOT.checkedAt + 60_000 };
   await files.publish({ status: "error", snapshot: newer, error: "x" });
   assert.equal((await files.read()).fiveHour.percent, 50, "a failed check still carries the last good reading");
 
-  await files.publish({ status: "loading" });
+  assert.equal(await files.publish({ status: "loading" }), true);
   assert.equal((await files.read()).fiveHour.percent, 50, "a state with no reading changes nothing");
 });
 
@@ -117,16 +117,23 @@ test("a window holding an older reading does not write it over a newer one anoth
 test("with no login the usage file goes: its reading was for a login that is gone", async () => {
   const { files } = makeExport();
   await files.publish({ status: "ok", snapshot: SNAPSHOT });
-  await files.publish({ status: "noCreds" });
+  assert.equal(await files.publish({ status: "noCreds" }), true);
   assert.equal(await files.read(), undefined);
+  assert.equal(await files.publish({ status: "noCreds" }), true, "none to remove is not a failure");
   await files.publish({ status: "ok", snapshot: SNAPSHOT });
   assert.deepEqual(await files.read(), USAGE, "and the same reading is written again once there is a login");
+});
+
+test("a usage file that cannot be removed with the login is said to be still there", async () => {
+  const { files } = makeExport();
+  fs.mkdirSync(files.usageFile, { recursive: true }); // a folder in its place: not removed as a file is
+  assert.equal(await files.publish({ status: "noCreds" }), false);
 });
 
 test("a reading that cannot be written is dropped without throwing, and tried again at the next check", async () => {
   const { files, root } = makeExport();
   fs.writeFileSync(path.join(root, "state"), "a file where the folder should go");
-  await files.publish({ status: "ok", snapshot: SNAPSHOT });
+  assert.equal(await files.publish({ status: "ok", snapshot: SNAPSHOT }), false, "the caller is told, to say so in its log");
   assert.equal(await files.read(), undefined);
   assert.equal(await files.installLauncher("/x/cli.js"), false);
   assert.equal(await files.request(), false);

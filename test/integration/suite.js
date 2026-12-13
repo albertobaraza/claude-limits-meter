@@ -39,8 +39,8 @@ const requests = () => control("GET", "log");
 const forgetRequests = () => control("DELETE", "log");
 
 const inHours = (h) => new Date(Date.now() + h * 3_600_000).toISOString();
-const reading = (fiveHour, sevenDay) =>
-  usageBody({ fiveHour, sevenDay, fiveHourResets: inHours(2), sevenDayResets: inHours(72) });
+const reading = (fiveHour, sevenDay, detail = false) =>
+  usageBody({ fiveHour, sevenDay, fiveHourResets: inHours(2), sevenDayResets: inHours(72), detail });
 
 /**
  * Waits for the item to show `text` (a string, or a pattern its text matches): what arrives with no check of ours, because
@@ -147,13 +147,14 @@ const checks = {
 
   async "a reading shows the session on the bar and both windows in the tooltip"() {
     writeLogin(home());
-    await answer(200, { body: reading(42.7, 13) });
+    await answer(200, { body: reading(42.7, 13, true) });
     await forgetRequests();
 
     const item = await checked();
     assert.equal(item.text, "$(sparkle) 42% DEV");
     assertIn(item.tooltip, "| $(watch) Session | · | **42%** |", "the tooltip");
     assertIn(item.tooltip, "| $(calendar) Weekly | · | **13%** |", "the tooltip");
+    assertIn(item.tooltip, "| $(calendar) Weekly Opus | · | **16%** |", "the tooltip");
     assertIn(item.tooltip, "Last checked", "the tooltip");
 
     const [sent, ...rest] = await requests();
@@ -172,6 +173,10 @@ const checks = {
     assertIn(page, "<svg", "the page");
     assertIn(page, "42% at", "the page");
     assertIn(page, "Weekly (7d)", "the page");
+    assertIn(page, "This week in detail", "the page");
+    assertIn(page, "<span>Opus</span><span>16%</span>", "the page's model limits");
+    assertIn(page, "Other models</td><td>38%</td><td>5%</td>", "the page's usage by model");
+    assertIn(page, "Claude Code</td><td>80%</td><td>10%</td>", "the page's usage by product");
     assert.doesNotMatch(page, /<script/i, "the page runs no script");
     assertIn(page, "default-src 'none'", "the page's Content-Security-Policy");
     assert.deepEqual(await requests(), [], "the charts never ask for a reading");
@@ -473,6 +478,22 @@ const checks = {
     assert.equal((await commandLine().read()).fiveHour.percent, 41);
   },
 
+  // Windows does not replace a file while any program has it open, a reader included (`renameOver` in src/util.ts): the
+  // reading has to get there all the same, once the program lets go.
+  async "a reading taken while a program is reading the usage file reaches the file all the same"() {
+    const files = commandLine();
+    await answer(200, { body: reading(42, 16) });
+    const reader = await fs.promises.open(files.usageFile, "r");
+    const letGo = setTimeout(() => void reader.close(), 100);
+    try {
+      await checked();
+    } finally {
+      clearTimeout(letGo);
+      await reader.close().catch(() => {});
+    }
+    assert.equal((await files.read()).fiveHour.percent, 42);
+  },
+
   async "a program's request is answered with one request to Claude, though nobody touched the window"() {
     const files = commandLine();
     await answer(200, { body: reading(55, 22) });
@@ -544,15 +565,54 @@ const checks = {
   },
 };
 
+/**
+ * What the extension wrote to its Output channel from `since` (epoch ms) on, as lines to print under a failed check. A run
+ * in CI leaves no channel to open afterwards, and what the extension said while the check ran is often the whole answer.
+ */
+function logSince(since) {
+  const lines = (api?.logLines?.() ?? []).filter((line) => Date.parse(line.slice(0, line.indexOf(" "))) >= since);
+  if (!lines.length) return "       the extension logged nothing meanwhile";
+  return ["       the extension's log meanwhile:", ...lines.map((line) => `         ${line}`)].join("\n");
+}
+
+/**
+ * The renames the system refused in this process, which is the extension's too: every file the extension replaces whole
+ * ends in one (`renameOver` in src/util.ts). Windows refuses it while any program has the file open, this suite reading
+ * the usage file included, and the extension has to get past that by itself. Neither a check nor a failure: it is printed
+ * under the check it happened in, so that a run says when it met one.
+ */
+const refused = [];
+function watchRenames() {
+  const rename = fs.promises.rename;
+  fs.promises.rename = (from, to) =>
+    rename(from, to).catch((e) => {
+      refused.push({ at: Date.now(), file: path.basename(String(to)), code: e?.code });
+      throw e;
+    });
+}
+
+function refusedSince(since) {
+  const counts = new Map();
+  for (const r of refused.filter((r) => r.at >= since)) {
+    const what = `${r.file} ${r.code}`;
+    counts.set(what, (counts.get(what) ?? 0) + 1);
+  }
+  if (!counts.size) return "";
+  const list = [...counts].map(([what, times]) => (times > 1 ? `${what} x${times}` : what)).join(", ");
+  return `\n       renames the system refused meanwhile: ${list}`;
+}
+
 async function run() {
+  watchRenames();
   let failed = 0;
   for (const [name, check] of Object.entries(checks)) {
+    const began = Date.now();
     try {
       await check();
-      console.log(`  ok   ${name}`);
+      console.log(`  ok   ${name}${refusedSince(began)}`);
     } catch (err) {
       failed++;
-      console.error(`  FAIL ${name}\n       ${err && err.message}`);
+      console.error(`  FAIL ${name}\n       ${err && err.message}\n${logSince(began)}${refusedSince(began)}`);
     }
   }
   if (failed) throw new Error(`${failed} of ${Object.keys(checks).length} integration checks failed`);

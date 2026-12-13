@@ -1,6 +1,7 @@
 // How a State looks: the status-bar text, the hover tooltip (Markdown) and the click menu.
 // Free of any `vscode` import, so it is unit-tested with plain node.
 
+import type { ModelLimit } from "./breakdown";
 import { bar, clockTime, pct, resetClock, resetMs, timeLeft } from "./format";
 import type { WindowKey } from "./history";
 import type { Snapshot, State, Status } from "./state";
@@ -94,11 +95,27 @@ function resetBoth(reset: string | null | undefined, now: number): { left: strin
 }
 
 /**
+ * The limits models have of their own that the hover and the menu list under the two windows: only those of a model used
+ * in the week the reading is of, to the percent (`pct` truncates). The extension cannot know which model is in use, but a
+ * limit nothing has been spent from says nothing to somebody who does not use that model, so it is left to the charts'
+ * page. The reset is the limit's own, or the week's when Claude gave none for it.
+ */
+function shownModels(s: Snapshot): ModelLimit[] {
+  return (s.breakdown?.models ?? [])
+    .filter((m) => Math.trunc(m.pct) >= 1)
+    .map((m) => ({ ...m, resetsAt: m.resetsAt ?? s.sevenDayReset ?? undefined }));
+}
+
+/** What a model's weekly limit is called on its row: "Weekly Opus". The name is text from outside. */
+const modelTitle = (m: ModelLimit) => `Weekly ${m.name}`;
+
+/**
  * The hover's summary of the two windows: one row each, in a table so the columns line up, with how much is used, how long
  * until it resets and the clock time it resets at ("15:40", "Mon 03:00"), each row starting with its window's icon. The bars, and the "(5h)" and "(7d)", are only in the click menu. The table has no header text (Markdown
  * wants a header row, so it is an empty one, which takes no visible room). The "·" between the columns are columns of their own:
  * in the cell of a right-aligned percentage a dot would move with the number of digits, in a column it stays in line.
- * Everything in it is a number or a duration, never text from outside.
+ * Under them, a row for each model's own limit that is in use (`shownModels`). Everything in the table is a number or a
+ * duration, but for a model's name, which is escaped.
  */
 function summaryTable(s: Snapshot, now: number): string {
   // A reset with no clock time leaves its last two cells empty, dot included, rather than a dot pointing at nothing.
@@ -111,6 +128,7 @@ function summaryTable(s: Snapshot, now: number): string {
     "| :-- | :-: | --: | :-: | :-- | :-: | :-- |",
     row(`${SESSION_ICON} Session`, s.fiveHour, s.fiveHourReset),
     row(`${WEEK_ICON} Weekly`, s.sevenDay, s.sevenDayReset),
+    ...shownModels(s).map((m) => row(`${WEEK_ICON} ${escapeMarkdown(modelTitle(m))}`, m.pct, m.resetsAt)),
   ].join("\n");
 }
 
@@ -306,6 +324,8 @@ export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
     for (const w of [
       { label: `${SESSION_ICON} ${WINDOW_TITLE.fiveHour}`, pct: s.fiveHour, reset: s.fiveHourReset },
       { label: `${WEEK_ICON} ${WINDOW_TITLE.sevenDay}`, pct: s.sevenDay, reset: s.sevenDayReset },
+      // A name is text from outside, and the menu draws "$(name)" as an icon: the "$" is taken apart from the bracket.
+      ...shownModels(s).map((m) => ({ label: `${WEEK_ICON} ${modelTitle(m).replace(/\$\(/g, "$ (")} (7d)`, pct: m.pct, reset: m.resetsAt })),
     ]) {
       const { left, at } = resetBoth(w.reset, now);
       entries.push({
