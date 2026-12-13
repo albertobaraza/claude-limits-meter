@@ -4,6 +4,19 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-13
+
+### Added
+
+- **This week in detail**, under the usage charts, when your plan gives it: a meter for each weekly limit a model has of its own (such as Opus), with when it resets, and how the week's usage splits by model and by product (Claude Code, chats and so on), each as a bar in parts with the numbers under it. It shows what the last reading said, and comes with the checks the extension already makes: there is no extra request for it.
+- The hover and the click menu list a model's own weekly limit under the session and the week, for example `Weekly Opus`, once you have used that model this week. A model you have not used is left out. The status bar text and its colour still follow the session and the week only.
+
+### Changed
+
+- The usage charts are centred in their tab instead of sitting at its left edge.
+- *Readings* no longer has a row for each stretch without readings, nor one for the same percentage read again after it: it lists only the times the usage changed.
+- The charts' legend names the dotted line, *No readings for a while*, only when a chart draws one.
+
 ## [0.11.4] - 2026-12-13
 
 ### Changed
