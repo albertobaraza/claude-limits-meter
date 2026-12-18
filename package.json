@@ -62,6 +62,10 @@
         "title": "Claude Limits Meter: Show Usage Charts"
       },
       {
+        "command": "claudeLimitsMeter.showChartsInPanel",
+        "title": "Claude Limits Meter: Show Usage Charts in Panel"
+      },
+      {
         "command": "claudeLimitsMeter.openUsage",
         "title": "Claude Limits Meter: Open Usage in Browser"
       },
@@ -74,6 +78,27 @@
         "title": "Claude Limits Meter: Open Settings"
       }
     ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "claudeLimitsMeter",
+          "title": "Claude Usage",
+          "icon": "images/charts.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeLimitsMeter": [
+        {
+          "type": "webview",
+          "id": "claudeLimitsMeter.chartsView",
+          "name": "Claude Usage",
+          "icon": "images/charts.svg",
+          "contextualTitle": "Claude Usage",
+          "visibility": "hidden"
+        }
+      ]
+    },
     "configuration": [
       {
         "title": "Display",

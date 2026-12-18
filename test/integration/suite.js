@@ -184,6 +184,21 @@ const checks = {
     await eventually("the charts' tab to close", () => api.chartsPage() === undefined);
   },
 
+  async "Show Usage Charts in Panel draws the same charts in a view, and asks the API for nothing"() {
+    await forgetRequests();
+    await vscode.commands.executeCommand("claudeLimitsMeter.showChartsInPanel");
+    await eventually("the charts' view", () => api.chartsViewPage()?.includes("Session (5h)"));
+    const page = api.chartsViewPage();
+    assertIn(page, "42% at", "the view's page");
+    assertIn(page, '<svg class="narrow"', "the view's page");
+    assert.doesNotMatch(page, /<h1>/, "the view's title already names it");
+    assert.doesNotMatch(page, /<script/i, "the page runs no script");
+    assertIn(page, "default-src 'none'", "the page's Content-Security-Policy");
+    assert.equal(api.chartsPage(), undefined, "the view is not the editor tab");
+    assert.deepEqual(await requests(), [], "the charts never ask for a reading");
+    await vscode.commands.executeCommand("workbench.action.closePanel");
+  },
+
   async "a 429 keeps the last reading, and Refresh Now then does not ask the API again"() {
     await answer(429, { headers: { "retry-after": "120" } });
     const item = await checked();

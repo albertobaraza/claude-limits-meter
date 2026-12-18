@@ -142,6 +142,17 @@ async function clickMenu(page, item, name) {
   return rows;
 }
 
+/** Runs a command by its title from the Command Palette, picking the row with exactly that title. */
+async function runCommand(page, title) {
+  await page.keyboard.press("F1");
+  await page.locator(".quick-input-widget:visible input").fill(`>${title}`);
+  // The palette splits the label where it highlights the match, so the label is compared whole.
+  const exact = new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  const row = page.locator(".quick-input-list .monaco-list-row", { has: page.locator(".label-name", { hasText: exact }) });
+  await until(`"${title}" in the Command Palette`, async () => (await row.count()) === 1);
+  await row.click();
+}
+
 // ── scenarios ──
 
 const scenarios = {
@@ -174,6 +185,21 @@ const scenarios = {
       await until("the error notification", async () => /Could not open/.test(await toast.innerText()));
       assert.match(await toast.innerText(), /Sign in to Claude Code first/);
       await screenshot(page, "no-login-open-credentials");
+
+      // The charts, in an editor tab with the extension's icon, and in a view of the panel beside the terminal.
+      await runCommand(page, "Claude Limits Meter: Show Usage Charts");
+      const tab = page.locator(".tabs-container .tab", { hasText: "Claude Usage" });
+      await until("the charts' tab", async () => (await tab.count()) === 1);
+      const tabIcon = await tab.evaluate((t) =>
+        [t, ...t.querySelectorAll("*")].flatMap((e) => [getComputedStyle(e).backgroundImage, getComputedStyle(e, "::before").backgroundImage]).join(" "),
+      );
+      assert.match(tabIcon, /charts\.svg/, `the tab shows the charts' icon: ${tabIcon}`);
+      await screenshot(page, "no-login-charts-tab");
+
+      await runCommand(page, "Claude Limits Meter: Show Usage Charts in Panel");
+      const panelTab = page.locator(".part.panel .composite-bar .action-item", { hasText: /Claude Usage/i });
+      await until("the charts' view, open in the panel", async () => (await panelTab.count()) === 1 && /\bchecked\b/.test(await panelTab.getAttribute("class")));
+      await screenshot(page, "no-login-charts-panel");
     });
   },
 
