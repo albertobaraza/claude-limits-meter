@@ -10,11 +10,17 @@ import { WINDOW_MS, current, type History, type Run, type Series, type WindowKey
 import type { Snapshot, State } from "./state";
 import { WARN_PCT, WINDOW_TITLE } from "./view";
 
-/** The chart's size in SVG units; the page scales it to the width of the editor. */
-const W = 640;
+/**
+ * The chart's size in SVG units; the page scales it to the width it is given, text included. So a page draws each chart
+ * twice, `WIDE` for an editor or the panel and `NARROW` for a side bar, and its style block shows the one that fits: one
+ * drawing scaled down to a side bar's width would have axis labels a few pixels high.
+ */
+export const WIDE = 640;
+export const NARROW = 320;
+/** At this width and below, in CSS pixels, the page shows the narrow charts. */
+const NARROW_MAX_PX = 480;
 const H = 200;
 const PAD = { left: 40, right: 16, top: 10, bottom: 24 };
-const PLOT_W = W - PAD.left - PAD.right;
 const PLOT_H = H - PAD.top - PAD.bottom;
 
 function esc(s: string): string {
@@ -61,16 +67,18 @@ function when(at: number, key: WindowKey): string {
 
 /**
  * How far an end of the axis is from the nearest mark before it gets one of its own, as a share of the window: half an hour
- * of the session, 17 hours of the week. Closer than that, the two labels would run into each other.
+ * of the session, 17 hours of the week. Closer than that, the two labels would run into each other. On a narrow chart the
+ * share is larger, so that the two are still `EDGE_MARK_UNITS` apart.
  */
 const EDGE_MARK_SHARE = 0.1;
+const EDGE_MARK_UNITS = 50;
 
 /**
  * The ticks of the time axis: every local hour for the session, every local midnight for the week. A window seldom starts
  * and ends on one, so an end that is far from the nearest of them is marked too, with its time: a session that resets at
  * 23:50 would otherwise end 50 minutes after the last time the axis names.
  */
-function ticks(start: number, end: number, key: WindowKey): { at: number; label: string }[] {
+function ticks(start: number, end: number, key: WindowKey, plotW: number): { at: number; label: string }[] {
   const out: { at: number; label: string }[] = [];
   const d = new Date(start);
   if (key === "fiveHour") d.setMinutes(0, 0, 0);
@@ -80,14 +88,18 @@ function ticks(start: number, end: number, key: WindowKey): { at: number; label:
     if (key === "fiveHour") d.setHours(d.getHours() + 1);
     else d.setDate(d.getDate() + 1);
   }
-  const edge = WINDOW_MS[key] * EDGE_MARK_SHARE;
+  const edge = WINDOW_MS[key] * Math.max(EDGE_MARK_SHARE, EDGE_MARK_UNITS / plotW);
   if ((out[0]?.at ?? end) - start >= edge) out.unshift({ at: start, label: when(start, key) });
   if (end - (out[out.length - 1]?.at ?? start) >= edge) out.push({ at: end, label: when(end, key) });
   return out;
 }
 
-/** The line of one window: what it reached, against the steady pace, dotted across a long stretch nobody checked. */
-export function chartSvg(key: WindowKey, series: Series, now: number): string {
+/**
+ * The line of one window: what it reached, against the steady pace, dotted across a long stretch nobody checked. `width` is
+ * in SVG units (`WIDE` or `NARROW`); `cls` is a class for the page's style block to show or hide it by.
+ */
+export function chartSvg(key: WindowKey, series: Series, now: number, width = WIDE, cls?: string): string {
+  const PLOT_W = width - PAD.left - PAD.right;
   const end = series.resetsAt;
   const start = end - WINDOW_MS[key];
   const runs = series.runs.filter((r) => r.to >= start);
@@ -102,7 +114,7 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
     parts.push(`<line class="grid" x1="${n(x(start))}" x2="${n(x(end))}" y1="${n(y(p))}" y2="${n(y(p))}"/>`);
     parts.push(`<text class="axis" x="${n(PAD.left - 6)}" y="${n(y(p) + 4)}" text-anchor="end">${p}%</text>`);
   }
-  for (const t of ticks(start, end, key)) {
+  for (const t of ticks(start, end, key, PLOT_W)) {
     parts.push(`<line class="tick" x1="${n(x(t.at))}" x2="${n(x(t.at))}" y1="${n(base)}" y2="${n(base + 4)}"/>`);
     parts.push(`<text class="axis" x="${n(x(t.at))}" y="${n(H - 6)}" text-anchor="middle">${esc(t.label)}</text>`);
   }
@@ -148,7 +160,8 @@ export function chartSvg(key: WindowKey, series: Series, now: number): string {
   const aria = last
     ? `${WINDOW_TITLE[key]}: ${pct(last.pct)} at ${when(last.to, key)}, steady pace there ${pct(paceAt(series, key, last.to))}`
     : `${WINDOW_TITLE[key]}: no readings yet`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
+  const attr = cls ? ` class="${cls}"` : "";
+  return `<svg${attr} viewBox="0 0 ${width} ${H}" role="img" aria-label="${esc(aria)}">${parts.join("")}</svg>`;
 }
 
 /** The line under a chart's title: where the window stands against the steady pace, and where it is heading. */
@@ -308,6 +321,8 @@ export interface ChartPageInput {
   /** Why there is nothing to draw (no login, an expired one), instead of the charts. */
   message?: string;
   now: number;
+  /** Leaves out the page's own title: in a view of the panel or a side bar, the view's title already says it. */
+  untitled?: boolean;
 }
 
 // Claude's own orange for the usage: it reads on light and dark themes alike (3:1 against white and against black). The
@@ -359,6 +374,13 @@ svg.sw { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
 .limit { margin: 0 0 10px; }
 .limit .head { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 4px; font-variant-numeric: tabular-nums; }
 .limit .sub { margin: 4px 0 0; font-size: 0.9em; }
+svg.narrow { display: none; }
+@media (max-width: ${NARROW_MAX_PX}px) {
+  body { padding: 0 12px 12px; }
+  svg.wide { display: none; }
+  svg.narrow { display: block; }
+  h2 { margin-top: 16px; }
+}
 `;
 
 /** What the lines are. The dotted one is named only on a page that draws one. */
@@ -378,7 +400,8 @@ function section(key: WindowKey, series: Series | undefined, reset: number, now:
   const shown = series ?? { resetsAt, runs: [] };
   return (
     `${title}<p class="sub">${esc(summary(key, shown))} ${resets}</p>` +
-    chartSvg(key, shown, now) +
+    chartSvg(key, shown, now, WIDE, "wide") +
+    chartSvg(key, shown, now, NARROW, "narrow") +
     (series ? readingsTable(key, series) : "")
   );
 }
@@ -427,6 +450,6 @@ export function chartPage(input: ChartPageInput): string {
     `<meta http-equiv="Content-Security-Policy" content="${csp}">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<title>Claude Usage Charts</title><style nonce="${esc(nonce)}">${CSS}</style></head>` +
-    `<body><h1>Claude usage</h1>${body}</body></html>`
+    `<body>${input.untitled ? "" : "<h1>Claude usage</h1>"}${body}</body></html>`
   );
 }
