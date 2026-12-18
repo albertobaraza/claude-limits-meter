@@ -154,7 +154,7 @@ const checks = {
     assert.equal(item.text, "$(sparkle) 42% DEV");
     assertIn(item.tooltip, "| $(watch) Session | · | **42%** |", "the tooltip");
     assertIn(item.tooltip, "| $(calendar) Weekly | · | **13%** |", "the tooltip");
-    assertIn(item.tooltip, "| $(calendar) Weekly Opus | · | **16%** |", "the tooltip");
+    assertIn(item.tooltip, "| $(calendar) Weekly Fable | · | **16%** |", "the tooltip");
     assertIn(item.tooltip, "Last checked", "the tooltip");
 
     const [sent, ...rest] = await requests();
@@ -174,7 +174,7 @@ const checks = {
     assertIn(page, "42% at", "the page");
     assertIn(page, "Weekly (7d)", "the page");
     assertIn(page, "This week in detail", "the page");
-    assertIn(page, "<span>Opus</span><span>16%</span>", "the page's model limits");
+    assertIn(page, "<span>Fable</span><span>16%</span>", "the page's model limits");
     assertIn(page, "Other models</td><td>38%</td><td>5%</td>", "the page's usage by model");
     assertIn(page, "Claude Code</td><td>80%</td><td>10%</td>", "the page's usage by product");
     assert.doesNotMatch(page, /<script/i, "the page runs no script");

@@ -4,6 +4,14 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2026-12-18
+
+### Changed
+
+- The extension's page is shorter and easier to scan: a banner, screenshots of the hover, the click menu and the usage charts, and the settings and commands in brief. The finer points (the command line's details, what the status bar shows in each state) are in *How it works* on GitHub.
+- The Marketplace page's header takes the banner's dark blue.
+- *Let Claude Code check its own limits* shows how to make Claude Code stop before a limit cuts a job off halfway, with `claude-limits`: a line for your `CLAUDE.md`, or a hook that refuses its next step once the session or the week is past the percentage you choose.
+
 ## [0.13.0] - 2026-12-18
 
 ### Added
