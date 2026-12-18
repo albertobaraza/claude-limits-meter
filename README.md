@@ -40,7 +40,8 @@ Under the charts, **This week in detail** splits the week by model and by produc
 The charts are drawn from the checks the status bar already makes: opening them never asks Claude for anything.
 
 **For scripts and coding agents.** An opt-in `claude-limits` command answers "is there room left?" with its exit status,
-so a long job can wait instead of hitting a limit halfway ([below](#from-scripts-and-coding-agents)).
+so a long job can wait instead of hitting a limit halfway, and Claude Code can [check its own
+limits](#let-claude-code-check-its-own-limits) and stop in time.
 
 **Light on Claude, private by design.** One request a minute (by default) while a window is focused, shared by all
 your VS Code windows, no telemetry, and no runtime dependencies ([privacy and security](#privacy-and-security)).
@@ -122,6 +123,55 @@ The folder is `~/.local/state/claude-limits-meter` on Linux, WSL and remote host
 command needs [Node.js](https://nodejs.org), never reads your login and never uses the network, and a program can make
 the extension ask Claude at most once a minute. [How it works](docs/HOW-IT-WORKS.md#from-the-command-line) has the rest,
 including the format of `usage.json` for reading the file yourself.
+
+### Let Claude Code check its own limits
+
+The numbers are your account's 5-hour and 7-day usage, the ones on the status bar, so Claude Code can use them to stop
+before a limit cuts it off halfway through a job. There are two ways to set that up.
+
+**Ask it to**, in your `CLAUDE.md`. Claude follows this like any other instruction:
+
+```markdown
+Before starting a long task, and between its steps, run
+`node ~/.local/state/claude-limits-meter/claude-limits.cjs --fresh 120 --max-5h 85 --max-7d 95`.
+If it exits with anything but 0, stop and tell me what it printed.
+```
+
+**Make it**, with a [hook](https://code.claude.com/docs/en/hooks) in `~/.claude/settings.json` that runs before every
+tool call. Past the limit, the call is refused (exit code 2), and Claude reads why:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "out=$(node \"$HOME/.local/state/claude-limits-meter/claude-limits.cjs\" --fresh 120 --wait 5 --max-5h 85 --max-7d 95 2>&1); [ $? -eq 1 ] || exit 0; echo \"$out\" >&2; echo 'Claude usage limit reached: stop here and tell the user.' >&2; exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+What Claude then sees:
+
+```text
+5h 91% (resets in 1h 59m) · 7d 18% (resets in 3d 23h) · checked 0s ago
+claude-limits: the 5-hour session is at 91%, and the limit asked for is 85%
+Claude usage limit reached: stop here and tell the user.
+```
+
+- The hook blocks only when a limit is reached. If it cannot tell (VS Code is closed, or no fresh reading comes in
+  within 5 seconds), it lets the call through, so a closed VS Code never stalls your work.
+- `--fresh 120` keeps the reading at most two minutes old, even while VS Code is in the background. The extension still
+  asks Claude at most once a minute, however often the hook runs.
+- Change the path for your system: `$HOME/Library/Application Support/claude-limits-meter/claude-limits.cjs` on macOS,
+  `$LOCALAPPDATA/claude-limits-meter/claude-limits.cjs` on Windows (hooks run in Git Bash there).
 
 ## When the token expires
 
