@@ -3,11 +3,22 @@
 The details behind the [README](../README.md), for anyone who wants to know exactly when the extension asks Claude, what it
 does about a rate limit, and what it keeps on disk. To work on the code, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## The status bar item
+
+- Whatever the state, the item keeps the layout your settings ask for, with the state's mark in front of the numbers:
+  with `showWeekly` and `showResetTime` on, an expired token reads `🔑 ⌚ 42% (2h 13m) · 📅 18% (4d 2h)`.
+- The numbers are the last reading, which the hover dates (*Last checked*). A `–` stands for one there is none of yet,
+  or for a window that has reset since that reading was taken.
+- *Refresh Now* puts a spinning icon in front of the same text until its check is done, and `✦ …` means the first check
+  is running.
+- With `resetTimeFormat` set to *Reset time*, the status bar shows the time a window resets at, with the weekday when it
+  is not today; the hover and the click menu always show both the time left and the reset time.
+
 ## Checks
 
 - The extension reads your Claude Code login and asks Anthropic's usage endpoint (`/api/oauth/usage`, undocumented, so it
   may change without notice) for the 5-hour session and the 7-day week.
-- It checks every `claudeLimitsMeter.pollIntervalSeconds` (60 by default; 15 to 86400, a value outside that is clamped and
+- It checks every `claudeLimitsMeter.pollIntervalSeconds` (60 by default; 60 to 86400, a value outside that is clamped and
   anything that is not a number means 60). A window that is not focused does not check, and checks at once when it is
   focused again if its last check is older than the interval.
 - The login is re-read on every check, so a token that Claude Code renewed meanwhile is picked up with no action here.
@@ -70,6 +81,11 @@ can switch it on: a workspace's `.vscode/settings.json` is ignored for it.
   ask Claude more often than the status bar's own checks do.
 - The command reads the folder and nothing else: no login, no network. If VS Code is not running nobody answers, and the
   command takes its request back after `--wait` seconds so that it is not answered hours later.
+- The command needs [Node.js](https://nodejs.org) on your `PATH`. On Linux and macOS the launcher is executable, so it
+  also runs without the `node` in front.
+- With no option it prints the last reading, whatever its age. Use `--fresh` when the answer matters: VS Code does not
+  check while it is not focused, which is exactly when an agent is working by itself.
+- Uninstalling the extension while the setting is on leaves the folder behind: delete it by hand.
 - Each VS Code window that has the setting on leaves an empty file named after its process id in `holders/`. Switching
   the setting off removes the three files, and the folder if nothing else is in it, unless one of those processes is
   still running: a window of another profile, with settings of its own, that still has the setting on. A file left by a
@@ -79,7 +95,7 @@ can switch it on: a workspace's `.vscode/settings.json` is ignored for it.
 ## When the token expires
 
 Claude Code's access token lasts a few hours and Claude Code renews it whenever it is used, so normally there is nothing to
-do. If you have not used Claude Code for a while the item shows `!` until you do.
+do. If you have not used Claude Code for a while the item shows a key (`🔑`) until you do.
 
 `claudeLimitsMeter.refreshExpiredToken` makes the extension renew an expired token itself. It is **off by default**:
 
