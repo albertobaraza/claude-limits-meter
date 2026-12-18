@@ -4,6 +4,17 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-18
+
+### Added
+
+- **Claude Limits Meter: Show Usage Charts in Panel** shows the usage charts as a **Claude Usage** view in the panel, beside the terminal and the debug console. Like any view, you can drag it to the secondary side bar, and VS Code keeps it where you put it. It is hidden until you run the command once, and it asks Claude for nothing, like the charts' tab.
+
+### Changed
+
+- The usage charts' tab has an icon of its own instead of none.
+- In a narrow tab or side bar the charts are drawn for its width, so their labels stay readable instead of shrinking with the chart.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added

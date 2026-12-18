@@ -2,7 +2,7 @@
   "name": "claude-limits-meter",
   "displayName": "Claude Limits Meter",
   "description": "Unofficial. Your Claude Code 5-hour session and 7-day weekly usage in the status bar. Works on Linux, macOS, Windows, WSL and remote hosts.",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "publisher": "albertobaraza",
   "icon": "images/icon.png",
   "license": "MIT",
@@ -62,6 +62,10 @@
         "title": "Claude Limits Meter: Show Usage Charts"
       },
       {
+        "command": "claudeLimitsMeter.showChartsInPanel",
+        "title": "Claude Limits Meter: Show Usage Charts in Panel"
+      },
+      {
         "command": "claudeLimitsMeter.openUsage",
         "title": "Claude Limits Meter: Open Usage in Browser"
       },
@@ -74,6 +78,27 @@
         "title": "Claude Limits Meter: Open Settings"
       }
     ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "claudeLimitsMeter",
+          "title": "Claude Usage",
+          "icon": "images/charts.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeLimitsMeter": [
+        {
+          "type": "webview",
+          "id": "claudeLimitsMeter.chartsView",
+          "name": "Claude Usage",
+          "icon": "images/charts.svg",
+          "contextualTitle": "Claude Usage",
+          "visibility": "hidden"
+        }
+      ]
+    },
     "configuration": [
       {
         "title": "Display",

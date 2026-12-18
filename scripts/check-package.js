@@ -16,7 +16,7 @@ const COMPILED = fs
   .filter((f) => f.endsWith(".ts"))
   .map((f) => `out/${f.replace(/\.ts$/, ".js")}`);
 // `vsce ls` prints source names; inside the .vsix it renames README.md, CHANGELOG.md and LICENSE.
-const SHIPPED = ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "images/icon.png", ...COMPILED];
+const SHIPPED = ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "images/icon.png", "images/charts.svg", ...COMPILED];
 
 function listing() {
   const vsce = path.join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "vsce.cmd" : "vsce");

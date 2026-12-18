@@ -27,6 +27,9 @@ import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, statusView, type ResetT
 const CMD_MENU = `${SETTINGS}.showMenu`;
 const CMD_REFRESH = `${SETTINGS}.refresh`;
 const CMD_SHOW_CHARTS = `${SETTINGS}.showCharts`;
+const CMD_SHOW_CHARTS_IN_PANEL = `${SETTINGS}.showChartsInPanel`;
+/** The charts' view, in the panel until the user moves it (to the secondary side bar, say): package.json's `views`. */
+const CHARTS_VIEW = `${SETTINGS}.chartsView`;
 const CMD_OPEN_USAGE = `${SETTINGS}.openUsage`;
 const CMD_OPEN_CREDS = `${SETTINGS}.openCredentials`;
 const CMD_OPEN_SETTINGS = `${SETTINGS}.openSettings`;
@@ -52,6 +55,8 @@ export interface TestApi {
   ageLastCheck(ms: number): void;
   /** The page the charts' tab shows, or `undefined` while it is closed. */
   chartsPage(): string | undefined;
+  /** The page the charts' view (in the panel) shows, or `undefined` while it is not open. */
+  chartsViewPage(): string | undefined;
   /** The last lines written to the Output channel, oldest first: a test run has no channel to read when a step fails. */
   logLines(): string[];
 }
@@ -175,48 +180,88 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   }
 
   // ── the charts ──
-  /** The charts' tab while it is open. It draws what the checks recorded (history.ts) and never asks for a reading itself. */
-  let charts: vscode.WebviewPanel | undefined;
-  /** The page as last set, so a redraw that changes nothing does not reload it. */
-  let shownCharts = "";
   /**
-   * Draws the charts' tab, if it is open, from the shared file: on every redraw of the item (each check, each reading another
-   * window took, and once a minute for the "now" line). A page is set only when what it shows changed, and each one gets a
-   * new nonce for its style block.
+   * Where the charts are drawn: the editor tab (Show Usage Charts) and the view in the panel, or wherever the user moved it.
+   * Each draws what the checks recorded (history.ts) and never asks for a reading itself.
+   */
+  interface ChartSurface {
+    readonly webview: vscode.Webview;
+    readonly visible: () => boolean;
+    /** A view's title already says what the page is about. */
+    readonly untitled: boolean;
+    /** What the page as last set shows, so a redraw that changes nothing does not reload it. */
+    shown: string;
+  }
+  const surfaces = new Set<ChartSurface>();
+  let charts: (ChartSurface & { panel: vscode.WebviewPanel }) | undefined;
+  let chartsView: ChartSurface | undefined;
+  const chartOptions: vscode.WebviewOptions = { enableScripts: false, localResourceRoots: [] };
+  const chartsIcon = vscode.Uri.joinPath(context.extensionUri, "images", "charts.svg");
+
+  /**
+   * Draws the charts where they are open and visible, from the shared file: on every redraw of the item (each check, each
+   * reading another window took, and once a minute for the "now" line). A page is set only when what it shows changed, and
+   * each one gets a new nonce for its style block. A hidden one is drawn when it is shown again.
    */
   async function drawCharts() {
-    if (!charts?.visible || disposed) return; // a hidden tab is drawn when it is shown again
+    if (disposed || ![...surfaces].some((s) => s.visible())) return;
     const now = Date.now();
     const message = chartMessage(state);
     const record = state.login ? await shared.read(state.login) : undefined;
-    if (!charts?.visible || disposed) return;
+    if (disposed) return;
     const key = JSON.stringify({ message, history: record?.history, snapshot: state.snapshot, minute: Math.floor(now / 60_000) });
-    if (key === shownCharts) return;
-    shownCharts = key;
-    charts.webview.html = chartPage({
-      nonce: randomBytes(16).toString("base64"),
-      history: record?.history,
-      snapshot: state.snapshot,
-      message,
-      now,
-    });
+    for (const surface of surfaces) {
+      if (!surface.visible() || surface.shown === key) continue;
+      surface.shown = key;
+      surface.webview.html = chartPage({
+        nonce: randomBytes(16).toString("base64"),
+        history: record?.history,
+        snapshot: state.snapshot,
+        message,
+        now,
+        untitled: surface.untitled,
+      });
+    }
   }
 
+  /** The charts in an editor tab of their own. */
   function showCharts() {
     if (charts) {
-      charts.reveal();
+      charts.panel.reveal();
       return;
     }
-    charts = vscode.window.createWebviewPanel("claudeLimitsMeter.charts", "Claude Usage", vscode.ViewColumn.Active, {
-      enableScripts: false,
-      localResourceRoots: [],
-    });
-    charts.onDidChangeViewState(() => void drawCharts());
-    charts.onDidDispose(() => {
-      charts = undefined;
-      shownCharts = "";
+    const panel = vscode.window.createWebviewPanel(`${SETTINGS}.charts`, "Claude Usage", vscode.ViewColumn.Active, chartOptions);
+    panel.iconPath = chartsIcon;
+    const surface = { panel, webview: panel.webview, visible: () => panel.visible, untitled: false, shown: "" };
+    charts = surface;
+    surfaces.add(surface);
+    panel.onDidChangeViewState(() => void drawCharts());
+    panel.onDidDispose(() => {
+      surfaces.delete(surface);
+      if (charts === surface) charts = undefined;
     });
     void drawCharts();
+  }
+
+  /** The charts' view, which VS Code creates when it is first shown in the panel or a side bar (see `resolveWebviewView`). */
+  const chartsViewProvider: vscode.WebviewViewProvider = {
+    resolveWebviewView(view) {
+      view.webview.options = chartOptions;
+      const surface: ChartSurface = { webview: view.webview, visible: () => view.visible, untitled: true, shown: "" };
+      chartsView = surface;
+      surfaces.add(surface);
+      view.onDidChangeVisibility(() => void drawCharts());
+      view.onDidDispose(() => {
+        surfaces.delete(surface);
+        if (chartsView === surface) chartsView = undefined;
+      });
+      void drawCharts();
+    },
+  };
+
+  /** Opens the charts' view: in the panel, beside the terminal, unless the user moved it elsewhere. */
+  async function showChartsInPanel() {
+    await vscode.commands.executeCommand(`${CHARTS_VIEW}.focus`);
   }
 
   // ── polling ──
@@ -426,12 +471,14 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         stopWatching();
         stopWatchingRequests?.();
         if (commandLineHeld) void exported.release(); // best effort: a mark left by a process that is gone counts for nothing
-        charts?.dispose();
+        charts?.panel.dispose();
       },
     },
     vscode.commands.registerCommand(CMD_MENU, showMenu),
     vscode.commands.registerCommand(CMD_REFRESH, refreshNow),
     vscode.commands.registerCommand(CMD_SHOW_CHARTS, showCharts),
+    vscode.commands.registerCommand(CMD_SHOW_CHARTS_IN_PANEL, showChartsInPanel),
+    vscode.window.registerWebviewViewProvider(CHARTS_VIEW, chartsViewProvider),
     vscode.commands.registerCommand(CMD_OPEN_USAGE, openUsage),
     vscode.commands.registerCommand(CMD_OPEN_CREDS, openCredentials),
     vscode.commands.registerCommand(CMD_OPEN_SETTINGS, openSettings),
@@ -478,6 +525,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       lastPollAt -= ms;
     },
     chartsPage: () => charts?.webview.html,
+    chartsViewPage: () => chartsView?.webview.html,
     logLines: () => [...logged],
   };
 }

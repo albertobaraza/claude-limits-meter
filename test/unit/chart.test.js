@@ -1,7 +1,7 @@
 // The usage charts (src/chart.ts): SVG lines in a page that runs no script.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { chartMessage, chartPage, chartSvg, summary, projection, paceAt } = require("../../out/chart.js");
+const { NARROW, WIDE, chartMessage, chartPage, chartSvg, summary, projection, paceAt } = require("../../out/chart.js");
 const { addReading, maxGapMs } = require("../../out/history.js");
 
 const MIN = 60_000;
@@ -84,6 +84,34 @@ test("the week's ends are marked with the weekday and the time, when they are fa
   assert.match(late, /text-anchor="middle">Mon 18:00<\/text><line class="pace"/, "18 hours after the last midnight");
   // a reset no clock can hold (a corrupt shared file) has no marks at all, and draws without them
   assert.doesNotMatch(chartSvg("fiveHour", { resetsAt: 1e300, runs: [] }, 0), /class="tick"/);
+});
+
+test("a narrow chart is drawn for a side bar's width, and marks the ends of its axis only where there is room", () => {
+  assert.equal(WIDE, 640);
+  assert.equal(NARROW, 320);
+  const axis = (hour, minute) => {
+    const svg = chartSvg("fiveHour", { resetsAt: new Date(2026, 0, 1, hour, minute).getTime(), runs: [] }, 0, NARROW, "narrow");
+    assert.match(svg, /^<svg class="narrow" viewBox="0 0 320 200" /);
+    return [...svg.matchAll(/<text class="axis" x="([\d.]+)" y="194" text-anchor="middle">([^<]*)<\/text>/g)].map((m) => `${m[2]}@${m[1]}`);
+  };
+  // the same 18:50 to 23:50 as on the wide chart, in half the room: 23:50 is 50 minutes from 23:00, as far as on the wide
+  // one, but 50 minutes are now only 44 units, too close for two labels
+  assert.deepEqual(axis(23, 50), ["19:00@48.8", "20:00@101.6", "21:00@154.4", "22:00@207.2", "23:00@260"]);
+  // an hour from a mark is room enough
+  assert.deepEqual(axis(23, 0).map((t) => t.split("@")[0]), ["18:00", "19:00", "20:00", "21:00", "22:00", "23:00"]);
+  const plotEnd = 320 - 16;
+  assert.ok(axis(23, 0).every((t) => Number(t.split("@")[1]) <= plotEnd), "every mark within the plot");
+});
+
+test("the page shows the narrow charts, with less padding, at a side bar's width", () => {
+  const page = chartPage({ nonce: "n", snapshot: { fiveHour: 12, fiveHourReset: new Date(RESET).toISOString(), checkedAt: START }, now: START + HOUR });
+  assert.match(page, /svg\.narrow \{ display: none; \}\n@media \(max-width: 480px\) \{[^}]*\}\s*svg\.wide \{ display: none; \}\s*svg\.narrow \{ display: block; \}/);
+});
+
+test("a page for a view leaves out its title, which the view already has", () => {
+  assert.match(chartPage({ nonce: "n", now: 0, untitled: true }), /<body><div class="legend">/);
+  assert.match(chartPage({ nonce: "n", message: "No login", now: 0, untitled: true }), /<body><p class="empty">No login<\/p><\/body>/);
+  assert.match(chartPage({ nonce: "n", message: "No login", now: 0 }), /<body><h1>Claude usage<\/h1><p class="empty">/);
 });
 
 test("a short gap leaves the line unbroken, and what is short depends on the window", () => {
@@ -269,7 +297,9 @@ test("the page has both charts, a strict policy, no script, and the one style bl
   assert.match(page, /<h2>Session \(5h\)<\/h2><p class="sub">40% at \d\d:\d\d, /);
   assert.match(page, /Resets (\w{3} )?\d\d:\d\d, in 3h 0m\./);
   assert.match(page, /<h2>Weekly \(7d\)<\/h2>/);
-  assert.equal(page.match(/<svg viewBox="0 0 640 200"/g).length, 2);
+  assert.equal(page.match(/<svg class="wide" viewBox="0 0 640 200"/g).length, 2);
+  assert.equal(page.match(/<svg class="narrow" viewBox="0 0 320 200"/g).length, 2, "each chart drawn for a side bar too");
+  assert.match(page, /<body><h1>Claude usage<\/h1>/);
   assert.match(page, /<details><summary>Readings<\/summary>/, "the numbers as a table, too");
   assert.match(page, /summary \{ cursor: pointer;/, "the Readings toggle shows a hand, like any link");
   assert.match(page, /this page never asks for a reading/);
@@ -281,7 +311,7 @@ test("a window with no readings kept draws its pace on an empty chart; one with 
   const snapshot = { fiveHour: 12, fiveHourReset: new Date(RESET).toISOString(), sevenDay: 0, sevenDayReset: null, checkedAt: now };
   const page = chartPage({ nonce: "x", snapshot, now });
   assert.match(page, /No readings in this window yet\. Resets/);
-  assert.equal(page.match(/<svg viewBox="0 0 640 200"/g).length, 1);
+  assert.equal(page.match(/<svg class="wide" viewBox="0 0 640 200"/g).length, 1);
   assert.match(page, /<h2>Weekly \(7d\)<\/h2><p class="empty">No window running/);
   assert.doesNotMatch(page, /<details>/, "no table without readings");
 });

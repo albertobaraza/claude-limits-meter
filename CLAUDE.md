@@ -71,7 +71,7 @@ Twelve modules in `src/`, eleven of them with no `vscode` import so plain node t
   it reads is left out; names are text from outside, cut to one short line here and escaped where shown. Kept on the
   `Snapshot` (and so in the shared file, through `parseBreakdown`), never as history.
 - **`chart.ts`**: that history as a page of SVG line charts (`chartPage`), each against the dashed steady pace from 0% to
-  100% across the window, or the sentence that says why there is none (`chartMessage`); under them *This week in detail*,
+  100% across the window (drawn twice, `WIDE` and `NARROW`, and a media query shows the one that fits a side bar), or the sentence that says why there is none (`chartMessage`); under them *This week in detail*,
   the last reading's breakdown as meters and thin bars in parts. No script; a Content-Security-Policy that allows only its
   one style block, by nonce, so sizes and colours are SVG attributes and classes, never a `style` attribute.
 - **`view.ts`**: a `State` as status-bar text, tooltip Markdown and click-menu entries. Pure strings. Under the two windows,
@@ -96,7 +96,7 @@ Twelve modules in `src/`, eleven of them with no `vscode` import so plain node t
   (0 room, 1 a limit is reached, 2 cannot tell). `--fresh` leaves a request and waits for the usage file to change. `run()`
   takes the folder, the clock and the streams as arguments, which is how the tests drive it.
 - **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (60 s, skipped while the window is
-  unfocused), the charts' webview tab (redrawn from the shared file, never a reason to check), the commands, the settings and answering a program's request (the one check an unfocused window makes).
+  unfocused), the charts' webview tab and webview view (`chartsView`, in the panel until the user moves it; both redrawn from the shared file, never a reason to check), the commands, the settings and answering a program's request (the one check an unfocused window makes).
   Keep logic out of it; it is covered by the integration test, not the unit tests.
 
 `extensionKind` is `workspace`: the extension must run where Claude Code's login is (WSL, Remote-SSH, a container), not on

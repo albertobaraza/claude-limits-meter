@@ -20,6 +20,8 @@ Hover the status bar item for both windows one above the other, with how much of
 
 **Show Usage Charts** opens a tab with a line chart for each window: how its usage grew since the window started, against a dashed line from 0% at the start to 100% at the reset, the steady pace that uses the whole limit exactly when it resets. Each chart says how far over or under that pace you are, and where your pace so far would take you. The charts are drawn from the checks the extension already makes, while a VS Code window is focused: opening them never asks Claude for anything, and a long stretch when nobody was checking shows as a dotted line, not as readings that were never taken. A window's line is cleared when it resets, so nothing piles up.
 
+**Show Usage Charts in Panel** shows the same charts as a **Claude Usage** view in the panel, beside the terminal and the debug console. Like any view, you can drag its tab to the secondary side bar (or anywhere else) and VS Code keeps it there; in a narrow side bar the charts are drawn for its width. Hide it again from the tab's right-click menu.
+
 Under the charts, **This week in detail** shows what Claude says about the week beyond its total, when your plan has it: the weekly limit a model has of its own (such as Opus, used or not), as a meter with its reset, and how the week's usage splits by model and by product (Claude Code, chats and so on). These come with the readings the extension already takes, and show the last one: there is no extra request for them.
 
 ## What the item shows
@@ -81,6 +83,7 @@ Run them from the Command Palette (Ctrl+Shift+P / Cmd+Shift+P). All but the firs
 | `Claude Limits Meter: Show Menu` | The menu the status bar item opens: the usage with a bar, the time left and the reset time for each window, when it was last checked, and the other commands. |
 | `Claude Limits Meter: Refresh Now` | Asks Claude for a fresh reading, at most once every 10 seconds and not while Claude is asking you to wait. |
 | `Claude Limits Meter: Show Usage Charts` | A line chart for each window, from the readings taken since it started, against the steady pace to 100% at its reset. It sends no request. |
+| `Claude Limits Meter: Show Usage Charts in Panel` | The same charts as a view in the panel, which you can move to the secondary side bar. It sends no request. |
 | `Claude Limits Meter: Open Usage in Browser` | Opens [claude.ai/settings/usage](https://claude.ai/settings/usage) in your default browser, where Claude shows your usage in full. The browser asks you to sign in to claude.ai if you are not already. The extension itself does not contact that address. |
 | `Claude Limits Meter: Open Credentials File` | Opens the Claude Code login file in an editor (a login kept in the macOS Keychain has no file to open). It contains live tokens, so be careful about screen sharing. |
 | `Claude Limits Meter: Open Settings` | Opens the Settings editor filtered to this extension. |
