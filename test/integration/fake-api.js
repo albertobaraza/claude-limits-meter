@@ -36,7 +36,7 @@ const weekDetail = (sevenDay, sevenDayResets) => ({
       group: "weekly",
       percent: Math.min(100, Math.round(sevenDay * 1.2)),
       resets_at: sevenDayResets,
-      scope: { model: { id: null, display_name: "Opus" }, surface: null },
+      scope: { model: { id: null, display_name: "Fable" }, surface: null },
     },
   ],
   weekly_scoped_shares: [{ limit_index: 1, used_percent_of_weekly: Math.round(sevenDay * 0.6), allowance_percent_of_weekly: 50 }],
