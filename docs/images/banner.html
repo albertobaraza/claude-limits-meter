@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<!--
+  The README's banner, as a page: scripts/banner.js opens it in Chromium, calls render(t) for each frame and writes the
+  frames as docs/images/banner.png, an animated PNG. Open it in a browser to see it play (it runs by itself there).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude Limits Meter banner</title>
+<style>
+  html, body { margin: 0; background: #121a27; }
+  #banner {
+    position: relative; width: 1280px; height: 400px; overflow: hidden;
+    background: radial-gradient(ellipse 900px 520px at 22% 45%, #22314a 0%, #18233a 45%, #111926 100%);
+    font-family: "Ubuntu Sans", "Segoe UI", system-ui, sans-serif; color: #e8edf5;
+  }
+  svg { position: absolute; inset: 0; }
+  .title { position: absolute; left: 470px; top: 92px; font-size: 64px; font-weight: 700; letter-spacing: -0.5px; }
+  .tagline { position: absolute; left: 472px; top: 176px; font-size: 25px; color: #9fb0c8; width: 700px; line-height: 1.35; }
+  .bar {
+    position: absolute; left: 472px; top: 272px; height: 44px; padding: 0 18px 0 16px; border-radius: 8px;
+    display: flex; align-items: center; gap: 10px; background: #1f1f1f; border: 1px solid #2f3a4c;
+    font-size: 22px; color: #cccccc; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+  .bar svg { position: static; }
+  .num { font-variant-numeric: tabular-nums; }
+  .dim { color: #8a8a8a; }
+</style>
+</head>
+<body>
+<div id="banner">
+  <svg width="1280" height="400" viewBox="0 0 1280 400">
+    <!-- the session's chart, faint behind everything, as the extension draws it: the whole 5-hour window across the
+         banner, the dashed steady pace from 0% at its start to 100% at its reset (the right edge), and the usage drawn
+         up to now, ending in a dot at the reading the gauge and the status bar show -->
+    <g id="chart" opacity="0.32">
+      <line id="pace" stroke="#9aa7bb" stroke-width="2" stroke-dasharray="10 9"/>
+      <clipPath id="grow"><rect id="growRect" x="0" y="0" width="0" height="400"/></clipPath>
+      <path id="usage" clip-path="url(#grow)" fill="none" stroke="#e5825d" stroke-width="3.5" stroke-linejoin="round"/>
+      <circle id="now" r="6" fill="#e5825d"/>
+    </g>
+    <!-- the gauge: the icon's two rings -->
+    <g transform="translate(250 200)">
+      <path id="outerTrack" fill="none" stroke="#2e3c55" stroke-width="26" stroke-linecap="round"/>
+      <path id="outer" fill="none" stroke="#62a6ff" stroke-width="26" stroke-linecap="round"/>
+      <path id="innerTrack" fill="none" stroke="#2e3c55" stroke-width="26" stroke-linecap="round"/>
+      <path id="inner" fill="none" stroke="#e5825d" stroke-width="26" stroke-linecap="round"/>
+      <text id="pct" x="0" y="14" text-anchor="middle" font-size="46" font-weight="700" fill="#f2f5fa"
+            font-family="Ubuntu Sans, Segoe UI, sans-serif">0%</text>
+      <text x="0" y="44" text-anchor="middle" font-size="17" fill="#8d9db5" letter-spacing="1.5"
+            font-family="Ubuntu Sans, Segoe UI, sans-serif">SESSION</text>
+    </g>
+  </svg>
+  <div class="title">Claude Limits Meter</div>
+  <div class="tagline">Your Claude Code 5-hour session and 7-day weekly limits,<br>right where you code: the VS Code status bar.</div>
+  <div class="bar">
+    <svg width="20" height="22" viewBox="0 0 16 18" fill="none" stroke="#cccccc" stroke-width="1.4">
+      <rect x="3" y="4" width="10" height="10" rx="3"/><path d="M5.5 4 6 1h4l.5 3M5.5 14 6 17h4l.5-3"/>
+    </svg>
+    <span><span class="num" id="s">0%</span> <span class="dim">(<span class="num" id="sLeft">5h 0m</span>)</span></span>
+    <span class="dim">·</span>
+    <svg width="22" height="22" viewBox="0 0 18 18" fill="none" stroke="#cccccc" stroke-width="1.4">
+      <rect x="2" y="3" width="14" height="13" rx="2.5"/><path d="M2 7h14"/>
+      <g fill="#cccccc" stroke="none"><circle cx="6" cy="10" r="1"/><circle cx="9" cy="10" r="1"/><circle cx="12" cy="10" r="1"/>
+      <circle cx="6" cy="13" r="1"/><circle cx="9" cy="13" r="1"/></g>
+    </svg>
+    <span><span class="num" id="w">0%</span> <span class="dim">(<span class="num" id="wLeft">3d 8h</span>)</span></span>
+  </div>
+</div>
+<script>
+  // The story, in seconds: rest empty, fill up while time passes, hold, rewind, start again.
+  const TIMING = { rest: 0.4, fill: 2.2, hold: 5.0, drain: 0.7 };
+  const DURATION = TIMING.rest + TIMING.fill + TIMING.hold + TIMING.drain;
+  // Where the reading ends up: 68% of the session used 3h 40m into its 5 hours (73% of the window, so a little under
+  // the steady pace), and 41% of the week with 3d 5h to go. The animation is those 3h 40m going by.
+  const SESSION = 68, WEEKLY = 41;
+  const WINDOW = 5 * 60, ELAPSED = 3 * 60 + 40;   // minutes
+  const WEEK_END = 3 * 24 * 60 + 5 * 60;           // minutes until the week resets, at the end
+
+  // The chart: 0% at BASE, 100% at TOP, the window from x = 0 to the right edge.
+  const WIDTH = 1280, BASE = 392, TOP = 196;
+  const yOf = (pct) => BASE - (pct / 100) * (BASE - TOP);
+  const NOW_X = (WIDTH * ELAPSED) / WINDOW;
+
+  // A ring is 270° with the gap at the bottom, like the icon's.
+  const SWEEP = 270, FROM = 135;
+  const polar = (r, deg) => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+  function arc(r, fraction) {
+    const f = Math.max(0.0001, Math.min(1, fraction));
+    const [x0, y0] = polar(r, FROM), [x1, y1] = polar(r, FROM + SWEEP * f);
+    return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${SWEEP * f > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+  }
+  document.getElementById("outerTrack").setAttribute("d", arc(150, 1));
+  document.getElementById("innerTrack").setAttribute("d", arc(110, 1));
+
+  const pace = document.getElementById("pace");
+  [["x1", 0], ["y1", yOf(0)], ["x2", WIDTH], ["y2", yOf(100)]].forEach(([k, v]) => pace.setAttribute(k, String(v)));
+
+  // A made-up session of whole percentages: it climbs in steps, pauses for a while, and reaches SESSION now.
+  const points = [];
+  let level = 0;
+  for (let x = 0; x <= NOW_X; x += 8) {
+    const r = x / NOW_X;
+    const target = Math.floor(SESSION * Math.pow(r, 1.15) * (1 + 0.06 * Math.sin(x / 70)));
+    if (x % 24 === 0 && !(x > 330 && x < 420)) level = Math.max(level, Math.min(SESSION, target));
+    points.push([x, level]);
+  }
+  points.push([NOW_X, SESSION]);
+  const line = points.map(([x, v], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${yOf(v).toFixed(1)}`).join(" ");
+  document.getElementById("usage").setAttribute("d", line);
+  /** The reading at `x`: the last point at or before it. */
+  const usageAt = (x) => points.reduce((v, [px, pv]) => (px <= x + 1e-6 ? pv : v), 0);
+
+  const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+  const easeIn = (x) => x * x * x;
+  const clock = (m) => `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, "0")}m`.replace(/ 0(\d)m/, " $1m");
+  const days = (m) => `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
+
+  /** Draws the banner as it is `t` seconds into the loop. */
+  window.render = function (t) {
+    t = ((t % DURATION) + DURATION) % DURATION;
+    let p;
+    if (t < TIMING.rest) p = 0;
+    else if (t < TIMING.rest + TIMING.fill) p = easeOut((t - TIMING.rest) / TIMING.fill);
+    else if (t < TIMING.rest + TIMING.fill + TIMING.hold) p = 1;
+    else {
+      p = 1 - easeIn((t - TIMING.rest - TIMING.fill - TIMING.hold) / TIMING.drain);
+    }
+    // p is how far through those 3h 40m the banner is; the gauge and the status bar read the chart there.
+    const x = NOW_X * p;
+    const s = usageAt(x), w = Math.round(WEEKLY * p);
+    const minutes = ELAPSED * p;
+    document.getElementById("inner").setAttribute("d", arc(110, s / 100));
+    document.getElementById("outer").setAttribute("d", arc(150, w / 100));
+    document.getElementById("inner").style.opacity = s > 0 ? 1 : 0;
+    document.getElementById("outer").style.opacity = w > 0 ? 1 : 0;
+    document.getElementById("pct").textContent = `${s}%`;
+    document.getElementById("s").textContent = `${s}%`;
+    document.getElementById("w").textContent = `${w}%`;
+    document.getElementById("sLeft").textContent = clock(WINDOW - minutes);
+    document.getElementById("wLeft").textContent = days(WEEK_END + ELAPSED - minutes);
+    document.getElementById("growRect").setAttribute("width", String(x));
+    const dot = document.getElementById("now");
+    dot.setAttribute("cx", String(x));
+    dot.setAttribute("cy", String(yOf(s)));
+    dot.style.opacity = p > 0 ? 1 : 0;
+  };
+  window.BANNER = { DURATION, TIMING };
+
+  // In a browser, play it; scripts/banner.js sets ?still to drive render() itself.
+  if (!location.search.includes("still")) {
+    const start = performance.now();
+    const tick = (now) => { window.render((now - start) / 1000); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  } else {
+    window.render(0);
+  }
+</script>
+</body>
+</html>

@@ -13,6 +13,8 @@ repos:
         exclude: ^\.vscode/ # JSON with comments
       - id: check-merge-conflict
       - id: check-added-large-files
+        # The README's animated banner (scripts/banner.js) is about 1 MB; it is not shipped in the .vsix.
+        exclude: ^docs/images/banner\.png$
       - id: end-of-file-fixer
         # A vendored skill is kept as its upstream wrote it.
         exclude: (^|/)\.claude/skills/security-audit/
