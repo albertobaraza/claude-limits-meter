@@ -5,6 +5,10 @@
   "version": "0.13.0",
   "publisher": "albertobaraza",
   "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#18233a",
+    "theme": "dark"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
