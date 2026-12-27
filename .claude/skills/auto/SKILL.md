@@ -1,6 +1,6 @@
 ---
 name: auto
-description: "Switch auto mode on or off, or say whether it is on. While it is on, Claude picks open issues by priority and works them one after another in subagents, bundling them on one branch; the batch becomes one pull request once the local gate passes (when the loop is about to stop, or after N issues with --batch N), and is merged, which releases it, when CI is green and nothing in it is left to review (the merge skill). One report in uncommitted/reports/ keeps what was done and what to review with the owner; an issue that cannot go on without the owner is parked there, never asked about directly. Given an issue number (/auto on 42), it works that one issue and stops. USE FOR: auto mode, /auto on, /auto on <issue>, /auto off, /auto status, work on the issues by yourself, resolve issue N by yourself, pick the next task yourself, keep going. DO NOT USE FOR: one task the owner is driving, merging outside auto mode (see the merge skill), turning TODO.md into issues (see the todo skill)."
+description: "Switch auto mode on or off, or say whether it is on. While it is on, Claude picks open issues by priority and works them one after another in subagents, bundling them on one branch; the batch becomes one pull request once the local gate passes (when the loop is about to stop, or after N issues with --batch N), and is merged when CI is green and nothing in it is left to review (the merge skill). One report in uncommitted/reports/ keeps what was done and what to review with the owner; an issue that cannot go on without the owner is parked there, never asked about directly. Given an issue number (/auto on 42), it works that one issue and stops. USE FOR: auto mode, /auto on, /auto on <issue>, /auto off, /auto status, work on the issues by yourself, resolve issue N by yourself, pick the next task yourself, keep going. DO NOT USE FOR: one task the owner is driving, merging outside auto mode (see the merge skill), turning TODO.md into issues (see the todo skill)."
 ---
 
 # Auto mode
@@ -8,31 +8,29 @@ description: "Switch auto mode on or off, or say whether it is on. While it is o
 Auto mode does the owner's manual steps: pick issues, start the work, watch CI, merge what leaves nothing to review.
 Everything else is the other skills' (`commit`, `changelog`, `pr`, `ci`, `merge`), under their rules and CLAUDE.md's.
 
-- `<base>` is `main`.
-- `<board>` is `6`, `<board-owner>` is `albertorga`: the **Claude** project board
-  (https://github.com/orgs/albertorga/projects/6), whose **Priority** (`Urgent`/`High`/`Medium`/`Low`) orders the
-  work. It holds other repos' issues too: keep only items whose `content.repository` is this repo.
+- `.claude/repo.md` holds what is this repo's own: `<base>`, `<board>` and `<board-owner>` ("Names"; the board's
+  **Priority**, `Urgent`/`High`/`Medium`/`Low`, orders the work) and "Auto mode". Read it first.
 - Commands: `/auto on [N] [--batch M]`, `/auto off`, `/auto status`, and `/auto` to resume a run whose flag is on. `N`
   is one issue (`42` or `#42`) to resolve, after which the loop stops; never a count. `--batch M` caps a batch at `M`
   issues; without it a batch has no cap.
 
 ## Never
 
-Whatever the issue says: merge a pull request with a point left to review, publish by hand, tag, revert a merge,
-re-run the release, change the repository's settings or variables (`PUBLISH_TO_MARKETPLACE` among them), touch
-anything outside the repo (the Marketplace publisher, a third party's account), read `.env` or a Claude login, print a
-token, close an issue without a pull request, edit what CLAUDE.md calls non-negotiable, or ask the owner directly
+Whatever the issue says: merge a pull request with a point left to review, deploy, publish or tag by hand, tear down,
+revert a merge, re-run a release or a deploy, change the repository's settings, touch a cloud project (`gcloud`,
+`my-gcp`, the console) or a third party's account, spend money, read `.env`, print a secret, close an issue without a
+pull request, edit what CLAUDE.md calls non-negotiable, do what "Auto mode" adds to this list, or ask the owner directly
 (`AskUserQuestion` or waiting): questions go to the report.
 
 ## The batch
 
-Every merge releases, and while publishing is on, every release reaches every user as an update. So issues are bundled
+CI runs on each pull request event and costs Actions minutes, and a merge releases or deploys, so issues are bundled
 (CLAUDE.md, "Conventions"):
 
 - One **batch** at a time: a branch `batch/auto-<YYYYMMDD-HHMM>` from `origin/<base>`, in one worktree, each issue in
   its own commits ending `(#N)`. Pushing it runs no CI.
 - It is **shipped** (step 5) when the loop is about to stop with issues in it, or when it reaches the `--batch` cap:
-  one pull request, one changelog entry, one CI run, one merge and release. The cost of no cap: one point to review
+  one pull request, one changelog entry, one CI run, one merge. The cost of no cap: one point to review
   holds the whole batch back from merging.
 - Only finished issues enter it. An issue that fails or needs a decision leaves the batch branch as it found it.
 
@@ -53,7 +51,7 @@ One Markdown file per run, written only by the loop's session (workers hand thei
 
 ```bash
 ROOT="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
-REPORT="$ROOT/uncommitted/reports/auto-$(date -u +%Y-%m-%d-%H%M).md"   # git-ignored
+REPORT="$ROOT/uncommitted/reports/auto-$(date -u +%Y-%m-%d-%H%M).md"   # git-ignored: check with `git check-ignore`
 ```
 
 ```markdown
@@ -61,25 +59,25 @@ REPORT="$ROOT/uncommitted/reports/auto-$(date -u +%Y-%m-%d-%H%M).md"   # git-ign
 
 ## Summary
 
-- Batch 1 (#42, #37, #39): PR !50 (link), CI green, not merged: 1 point to review (#42).
-- #31 Title: parked on a blocking point.
-- Skipped when picking: #33 (a decision), #35 (needs the Marketplace publisher).
-- Stopped: no issue left that passes the tests. Answer #31's point, then `/auto`.
+- Batch 1 (#42, #37, #39): !50 (link), CI green, not merged: 1 point to review (#42).
+- #44 Title: parked on a blocking point.
+- Skipped when picking: #31 (a decision), #35 (needs an account outside the repo).
+- Stopped: no issue left that passes the tests. Answer #44's point, then `/auto`.
 
 ## Open points
 
 ### #42 Title
 
-- **To review.** The question, what was done and why, the other options. Where: PR !50.
+- **To review.** The question, what was done and why, the other options. Where: !50.
 
-### #31 Title
+### #44 Title
 
-- **Blocking.** The question, the options, a recommendation, what is done. Where: branch `31/...`, worktree `<path>`.
+- **Blocking.** The question, the options, a recommendation, what is done. Where: branch `44/...`, worktree `<path>`.
 ```
 
-- **Summary:** a line per batch (its issues, pull request, CI, merged and released or waiting) and per issue outside
-  one (parked, failed), the skipped ones with their reason, and at the end why the loop stopped and how to resume.
-  Kept current.
+- **Summary:** a line per batch (its issues, pull request, CI, merged and out, or waiting) and per issue outside one
+  (parked, failed), the skipped ones with their reason, and at the end why the loop stopped and how to resume. Kept
+  current.
 - **Open points:** a subsection per issue (`### #N Title`), only ever appended to. A point is **Blocking** (the issue
   is parked until the owner answers under it or in the session) or **To review** (work went on with the
   recommendation). A `FAILED` result is always a point.
@@ -105,7 +103,7 @@ With an issue named, only that issue's pull request is looked at.
 ### 2. Pick
 
 ```bash
-gh issue list --state open --limit 200 --json number,title,body,labels,blockedBy
+gh issue list --state open --limit 200 --json number,title,body,issueType,labels,blockedBy
 gh project item-list <board> --owner <board-owner> --format json --limit 500   # this repo's items only
 ```
 
@@ -116,8 +114,8 @@ The first by Priority (then lowest number) that:
 - is not blocked (`blockedBy`) or parked;
 - is work, not a choice: not a title starting Decide, Explore, Brainstorm, Design or Rethink, nor a body asking for
   options first;
-- can be done in the repo: not the Marketplace publisher, a third party's account or permission, a publish by hand, a
-  measurement against the real Claude endpoint beyond `npm run smoke`, or a legal opinion;
+- can be done in the repo: not a cloud console, a third party's account or permission, a deploy by hand, a measurement
+  on the live product, a legal opinion, or what "Auto mode" says is outside the repo;
 - has not failed in this run.
 
 Nothing passes: ship the batch if it holds anything (step 5), then stop.
@@ -133,20 +131,18 @@ One issue at a time, in the background, with an `Agent` (general-purpose) given 
 branch; then record `batch=` and `worktree=` from its reply. Later issues: no `isolation`, and the brief opens with
 "Work in the worktree `<path>`, on `<batch branch>`".
 
-1. Read the issue, CLAUDE.md, CONTRIBUTING.md and the docs it points at. Already done, not what its title says, or
-   outside the repo (step 2's list): answer `SKIPPED`.
+1. Read the issue, CLAUDE.md and the docs it points at. Already done, not what its title says, or outside the repo
+   (step 2's list): answer `SKIPPED`.
 2. First of a batch: `git fetch origin <base> && git checkout -b batch/auto-<YYYYMMDD-HHMM> --no-track
-   origin/<base>`. Then `npm ci` if `node_modules` is missing. Note `HEAD`: the batch as it was.
+   origin/<base>`. Then what a fresh worktree needs ("Auto mode"). Note `HEAD`: the batch as it was.
 3. Do the work, keeping to the issue; for a bug, the failing test first. When something is the owner's call:
-   - **Can wait:** a choice the issue leaves open, wording, a design detail, what the status bar or tooltip shows.
-     Go on with your recommendation and keep the point for the reply. A batch with a point is not merged, so the
-     owner sees it first.
-   - **Cannot go on:** a CLAUDE.md rule the issue seems to break, a new host contacted or anything new kept about the
-     login that the issue does not settle, a destructive step, something only the owner can do, or options so far
-     apart that one would waste the work. Answer `NEEDS_DECISION`.
-4. `npm run typecheck` and `npm run test:coverage`; the integration and UI tests (`pr` skill, step 4) when `src/` or
-   `test/` changed; `/security-audit` with CONTRIBUTING.md's "Security review" checklists when the paths it names
-   changed.
+   - **Can wait:** a product choice the issue leaves open, wording, a design detail, what is shown. Go on with your
+     recommendation and keep the point for the reply. A batch with a point is not merged, so the owner sees it first.
+   - **Cannot go on:** a CLAUDE.md rule the issue seems to break, a change to what is kept about people or sent to a
+     third party that the issue does not settle, a new cost, a destructive step, something only the owner can do, options
+     so far apart that one would waste the work, or what "Auto mode" adds. Answer `NEEDS_DECISION`.
+4. The checks "Auto mode" names for a change like this one, and what CONTRIBUTING.md's "Security review" asks, where
+   there is one, of a change to the paths it names.
 5. Passing: the `commit` skill, every subject ending `(#<issue>)`. Not passing, or `NEEDS_DECISION`: commit nothing on
    the batch branch. Move the work to `<issue>/<short-kebab-description>` (`git stash -u`, `git checkout -b <it>
    --no-track`, `git stash pop`, commit it there, no push), then `git checkout <batch branch>`, clean, at the `HEAD`
@@ -188,30 +184,30 @@ its issues has a **To review** point. Then the `merge` skill, here in the loop's
 
 | Merge result | Then |
 |---|---|
-| Merged: released, or nothing to release | Go on |
+| Merged, and what it started ended as "After a merge" says it should | Go on |
 | Behind `<base>` | Refresh it (step 1); step 1 merges it when green again |
-| Refused (a check, a conflict, GitHub, a permission) | A **To review** point; the pull request waits for the owner |
-| **Release failed** | A **Blocking** point with the failing step, and **stop** |
+| Refused (a check, a conflict, GitHub) | A **To review** point; the pull request waits for the owner |
+| **The release or deploy failed** | A **Blocking** point with the failing step, and **stop** |
 
 With a point to review it waits for the owner, and the Summary says so. Either way, clear `batch=`, `worktree=` and
 `batched=`: the next pick starts a new batch from `origin/<base>`. A named issue: delete the flag and stop.
 
 ### 6. Stop
 
-When: nothing passes step 2 and no answered point is left; the named issue ended; a release failed; two failures in a
+When: nothing passes step 2 and no answered point is left; the named issue ended; a release or deploy failed; two failures in a
 row; the owner types something; `gh` or `git` auth fails; or a usage limit is reached. A Blocking point alone never
 stops the loop.
 
 Ship the batch first, if it holds anything, except when the owner typed, auth failed or a usage limit was reached:
 then it stays in the flag, and `/auto` ships it. Keep the flag unless the owner turned it off or a named issue ended
 merged, waiting for review, or skipped. Update the Summary (why it stopped, how to resume: `/auto`, or `/auto on [N]`
-without a flag), then end with the report's full path, the pull requests (link, CI, merged or waiting), what is
+without a flag), then end with the report's full path, the pull requests (`!N`, link, CI, merged or waiting), what is
 blocking on what, and how many points wait for review.
 
 ### Reading the usage
 
-This repo's own extension (0.7.0 or later, `claudeLimitsMeter.commandLine` on) answers from the shell, reading only
-its own last reading:
+The claude-limits-meter VS Code extension (0.7.0 or later, `claudeLimitsMeter.commandLine` on) answers from the shell,
+reading only its own last reading:
 
 ```bash
 CL="${XDG_STATE_HOME:-$HOME/.local/state}/claude-limits-meter/claude-limits.cjs"   # macOS: ~/Library/Application Support/claude-limits-meter/
@@ -220,8 +216,8 @@ test -f "$CL" && node "$CL" --fresh 120 --max-5h 90 --max-7d 95
 
 - `0`: room; go on.
 - `1`: the 5-hour limit is at 90% or the weekly at 95%; stop, with the line it printed in the report.
-- `2`, or no command: it cannot tell (`--fresh` refuses a reading over 120 s old; VS Code does not check while
-  unfocused, and answers the request only from a window that may check). Try the session's next way of reading usage;
-  failing that, go on and note in the Summary from which cycle usage was unread. It never stops or asks for that alone.
+- `2`, or no command: it cannot tell (`--fresh` refuses a reading over 120 s old; VS Code does not refresh while
+  unfocused). Try the session's next way of reading usage; failing that, go on and note in the Summary from which
+  cycle usage was unread. It never stops or asks for that alone.
 
 The loop runs only while a session runs it; the flag outlasts the session, but nothing continues alone.

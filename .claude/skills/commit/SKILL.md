@@ -4,7 +4,8 @@ description: Stage and commit all changes using the project's commit style, then
 allowed-tools: Bash(git status) Bash(git diff) Bash(git branch *) Bash(git checkout *) Bash(git add *) Bash(git commit *) Bash(git push *) Bash(git rev-parse *) Bash(git log *) Bash(git fetch *) Bash(gh pr list *) AskUserQuestion
 ---
 
-Commit all changes in focused commits and push the feature branch. `<base>` is `main`.
+Commit all changes in focused commits and push the feature branch. `.claude/repo.md` holds what is this repo's own
+(`<base>`, "Commits"): read it first.
 
 This file is the one source of two things the other skills refer to: the **git limits** and the **anomalies**.
 
@@ -12,7 +13,7 @@ This file is the one source of two things the other skills refer to: the **git l
 
 Never push to `<base>` or from a branch that tracks it, never force-push (bar the `pr` skill's `--force-with-lease`
 right after its rebase), never skip hooks (`--no-verify`), never amend a pushed commit, never add a `Co-Authored-By`
-line. Merging is the `merge` skill's alone; publishing (`vsce publish`, `npm publish`) is never Claude's.
+line. Merging is the `merge` skill's alone; releasing, publishing and deploying by hand are never this skill's.
 
 ## 1. Read the change
 
@@ -34,10 +35,10 @@ On `<base>`:
 
 ## 3. Plan the commits
 
-Split by concern (two unrelated fixes, a feature and a chore, code and its docs): 2–4 commits is usual, one only when
-the change is inseparable. Each message is one line, `<type>: <what>`, with `type` one of `feat`, `fix`, `chore`,
-`docs`, `refactor`, `style`, `test`, and ending ` (#<N>)` when it is work for issue N: that is how the `pr` skill
-finds every issue a batch resolves. Print the plan as a numbered list with the files of each, then go on.
+Split by concern (two unrelated fixes, a feature and a chore, code and its docs): 2–4 commits is usual, one only
+when the change is inseparable. Each message is one line, `<type>: <what>`, with `type` one of `feat`, `fix`,
+`chore`, `docs`, `refactor`, `style`, `test`, and ending ` (#<N>)` when it is work for issue N: that is how the `pr`
+skill finds every issue a batch resolves. Print the plan as a numbered list with the files of each, then go on.
 
 ## 4. Commit
 
@@ -56,19 +57,20 @@ Check the upstream does not track `<base>` (`git rev-parse --abbrev-ref --symbol
 Then `gh pr list --head <branch> --state open --json number`:
 
 - **No open pull request:** push (`git push -u origin <branch>` the first time, `git push` after). It runs no CI.
-- **An open one:** each push runs CI again, on three systems. Push once the `pr` skill's local gate has passed at this
-  `HEAD`; until then the commits stay local, and say so. Several fixes go up in one push.
+- **An open one:** each push runs CI again. Push only once the `pr` skill's local gate has passed at this `HEAD`;
+  until then the commits stay local, and say so. Several fixes go up in one push.
 
-The pre-push hooks run typecheck, the unit tests and `no-push-to-main`. Report what was pushed, or kept local, in one
-line.
+The pre-push hooks run here, when they are installed (`git rev-parse --git-path hooks/pre-push` names a file that is
+there). When they are not, run what "Commits" says they run by hand before pushing, and say that they are missing.
+Report what was pushed, or kept local, in one line.
 
 ## Anomalies
 
 Stop and tell the owner, without working around it:
 
 - **Before committing:** on `<base>` with no issue number; detached HEAD; a merge, rebase or cherry-pick in progress;
-  something that looks like a secret (a token, a `.credentials.json`, `.env`), a `.vsix` or other build output, or a
-  large or binary file nobody asked for; changes that belong to work that must ship apart.
+  something that looks like a secret (a key, a token, `.env`), what "Commits" says is never committed, or a large or
+  binary file nobody asked for; changes that belong to work that must ship apart.
 - **A hook fails:** fix it when the cause is plainly this change, in a new commit, at most twice; otherwise stop with
   the output.
 - **The push fails** (non-fast-forward, behind or diverged, no `origin`, auth, the pull request already merged or
