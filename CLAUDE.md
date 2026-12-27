@@ -174,6 +174,9 @@ a test; the coverage gate in CI fails below the thresholds. There is no linter: 
   branch, each in its own commits (ending `(#N)` when they are an issue's), and a pull request is opened, or pushed to,
   only once the `pr` skill's local gate (CI's checks, run locally) passes. A branch of its own only for work that must
   ship apart, such as an urgent fix.
+- **The generic skills** (`commit`, `changelog`, `pr`, `ci`, `merge`, `todo`, `auto`) are the same file in every repo, copied from
+  [albertorga/claude](https://github.com/albertorga/claude): change them there, never here. What is this repo's own (its board, how its
+  version is set, the local gate, what a merge starts) is in [`.claude/repo.md`](.claude/repo.md).
 - **Auto mode**, which the user switches on with `/auto on` and which is on only while the flag file
   named in `.claude/skills/auto/SKILL.md` exists, adds the picking: Claude takes issues by priority
   and works them one after another on one batch branch, which becomes one pull request when the loop is about to stop
