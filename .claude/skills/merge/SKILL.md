@@ -1,12 +1,11 @@
 ---
 name: merge
-description: "Merge a pull request into main and follow the release it starts: checks the pull request is open, up to date with main and green on every check, merges it with a merge commit pinned to the commit CI checked, then watches the Release workflow and says what was released (the GitHub release, and the Marketplace when publishing is on). Runs only when the owner asks for a merge in the session, or from auto mode for a green pull request that leaves nothing to review. USE FOR: merge the PR, merge it, merge !N, merge it when green, ship the PR, land the branch. DO NOT USE FOR: opening or refreshing a pull request (see the pr skill), publishing by hand (never Claude's), merging a pull request nobody asked to merge."
-allowed-tools: Bash(gh pr view *) Bash(gh pr checks *) Bash(gh pr merge *) Bash(gh run list *) Bash(gh run view *) Bash(gh run watch *) Bash(gh release view *) Bash(gh variable list) Bash(gh auth *) Bash(git fetch *) Bash(git merge-base *) Bash(git diff *) Bash(npx vsce show *) Bash(timeout *)
+description: "Merge a pull request into the base branch and follow what it starts: checks the pull request is open, up to date with the base and green on every check, merges it with a merge commit pinned to the commit CI checked, then watches the release or deploy that follows and says what went out. Runs only when the owner asks for a merge in the session, or from auto mode for a green pull request that leaves nothing to review. USE FOR: merge the PR, merge it, merge !N, merge it when green, ship the PR, land the branch. DO NOT USE FOR: opening or refreshing a pull request (see the pr skill), deploying or publishing by hand, merging a pull request nobody asked to merge."
+allowed-tools: Bash(gh pr view *) Bash(gh pr checks *) Bash(gh pr merge *) Bash(gh run list *) Bash(gh run view *) Bash(gh run watch *) Bash(gh release view *) Bash(gh auth status) Bash(git fetch *) Bash(git merge-base *) Bash(git diff *) Bash(cat deploy.env) Bash(grep *) Bash(timeout *)
 ---
 
-Merge one pull request into `<base>` (`main`) and report what was released. A merge that changes the version releases
-it: `release.yaml` tags `vX.Y.Z` with the `.vsix` attached, and, while the `PUBLISH_TO_MARKETPLACE` variable is
-`true`, publishes it to the Marketplace, to every user (docs/RELEASING.md).
+Merge one pull request into `<base>` and report what went out. `.claude/repo.md`, "After a merge", says what a merge
+starts here and what each outcome means: read it first. In most repos it deploys to production or releases.
 
 **When it runs, and only then:**
 
@@ -28,8 +27,8 @@ git fetch origin <base> <headRefName>
 git merge-base --is-ancestor origin/<base> <headRefOid> || echo behind
 ```
 
-Behind: `<base>` moved and the two were never tested together (branch protection would refuse it too). Do not merge.
-The `pr` skill rebases it and CI runs again; then start over. Offer that to the owner; in auto mode the loop does it.
+Behind: `<base>` moved and the two were never tested together. Do not merge. The `pr` skill rebases it and CI runs
+again; then start over. Offer that to the owner; in auto mode the loop does it.
 
 ## 3. Every check green
 
@@ -46,33 +45,33 @@ gh pr merge <n> --merge --match-head-commit <headRefOid>
 gh pr view <n> --json mergeCommit --jq .mergeCommit.oid
 ```
 
-A merge commit, only of the commit CI checked. Never `--admin`, `--auto`, `--squash` or `--rebase`. The repo deletes
-the branch.
+A merge commit, only of the commit CI checked. Never `--admin`, `--auto`, `--squash` or `--rebase`. Delete nothing by
+hand: the repo deletes the branch, where it is set to.
 
-## 5. The release
+## 5. What it starts
 
-Find the Release run of the merge commit, allowing two minutes for it to appear:
+For each workflow "After a merge" names (none: go to step 6), find its run of the merge commit, allowing two minutes
+for it to appear, and follow it to its end:
 
 ```bash
-timeout 120 bash -c 'until gh run list --workflow release.yaml --branch <base> --event push --json databaseId,headSha --jq ".[] | select(.headSha==\"<sha>\") | .databaseId" | grep -q .; do sleep 10; done'
+timeout 120 bash -c 'until gh run list --workflow <file> --branch <base> --event push --json databaseId,headSha --jq ".[] | select(.headSha==\"<sha>\") | .databaseId" | grep -q .; do sleep 10; done'
+gh run watch <id> --exit-status
 ```
 
-| What happens | Means |
-|---|---|
-| No run | Anomaly: the workflow runs on every push to `<base>`. |
-| `gh run watch <id> --exit-status` fails | Anomaly, with `gh run view <id> --log-failed`. Nothing is retried here. |
-| Passes, no new release | The version already had one: nothing in `src/` or `package.json` changed (docs, tests, CI, skills). Correct. |
-| Passes with a release | `gh release view v<version> --json assets` holds the `.vsix`; with publishing on, `npx vsce show <publisher>.<name> --json` names the version (the Marketplace can take a few minutes to show it). |
+- It fails: anomaly, with `gh run view <id> --log-failed`. Nothing is retried here.
+- No run: right only when "After a merge" says that such a change starts none; otherwise an anomaly.
+- It passes: a green run is not yet a release. Check what went out, as "After a merge" says.
 
 ## 6. Report
 
-One line: the pull request, the merge commit, and released as X.Y.Z (GitHub, Marketplace) / nothing to release / failed
-at a step. GitHub closes the issues through `Resolves #N`.
+One line: the pull request (`!N`), the merge commit, and what "After a merge" calls the outcome (live or released as
+X.Y.Z, nothing to release, not deployed and why, failed at a step). GitHub closes the issues through `Resolves #N`.
 
 ## Anomalies
 
 Stop and say what was found: the pull request not open, a draft, not against `<base>` or conflicting; a check failed
-or none ran; GitHub refused the merge; the release failed, or no run started.
+or none ran; GitHub refused the merge; what the merge starts failed, or did not start when it should; `gh auth`
+failing.
 
-Never revert a merge, re-run a workflow, tag, or publish by hand: after a failed release those are the owner's, and
-the `release` skill says what is missing.
+Never revert a merge, re-run a workflow, tag, publish, deploy by hand or touch maintenance mode: after a failure those
+are the owner's.
