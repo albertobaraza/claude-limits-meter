@@ -1,6 +1,6 @@
 {
   "from": "albertorga/claude, scripts/skills.py: change the skills there, never here",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "files": {
     "auto": "6b14e72c772e87847e235d6d36d6a481824a2ca8d1f9ce41df63e49aadf9bc63",
     "changelog": "4335dc98d2dd163727ba7a25509e3877d924320ae3e8a2f07913b69d743f0cfb",
