@@ -206,7 +206,7 @@
               "telemetry",
               "usesOnlineServices"
             ],
-            "markdownDescription": "Send anonymous diagnostics, about once a day and once more for each new kind of failure: the system, the versions of VS Code and of the extension, where your Claude Code login was found, whether reading your usage worked, and which of these settings are on. Never a token, a usage number, a path or anything that identifies you or your machine. Nothing is sent while VS Code's own `#telemetry.telemetryLevel#` is off. [What is sent, and where](https://github.com/albertobaraza/claude-limits-meter#privacy-and-security)\n\nUser settings only."
+            "markdownDescription": "Send anonymous diagnostics, about once a day and once more for each new kind of failure: the system, the versions of VS Code and of the extension, where your Claude Code login was found, whether reading your usage worked, and which of these settings are on. Never a token, a usage number, a path or anything that identifies you or your machine. Nothing is sent unless VS Code's own `#telemetry.telemetryLevel#` is `all`. [What is sent, and where](https://github.com/albertobaraza/claude-limits-meter#privacy-and-security)\n\nUser settings only."
           }
         }
       }

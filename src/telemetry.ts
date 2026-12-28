@@ -11,10 +11,10 @@ import type { LoginSeen } from "./claude";
 import type { State } from "./state";
 
 /**
- * Where events go. Empty until the endpoint is deployed: with no address nothing is sent, nothing is asked and no
- * notice is shown, whatever the settings say.
+ * Where events go: the endpoint in telemetry/, on Cloud Run. With no address nothing would be sent, nothing asked and
+ * no notice shown, whatever the settings say.
  */
-export const TELEMETRY_URL = "";
+export const TELEMETRY_URL = "https://claude-limits-meter-telemetry-hwj7m7sjcq-uc.a.run.app/v1/event";
 
 /** What the notice says, once, before anything is sent, and its two buttons. */
 export const NOTICE =
