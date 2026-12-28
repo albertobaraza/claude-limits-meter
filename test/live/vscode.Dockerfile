@@ -4,7 +4,7 @@
 # version after "Code": https://github.com/coder/code-server/releases
 
 # The .vsix, built the way `npm run package` builds the one that is released.
-FROM node:24-bookworm-slim AS package
+FROM node:26-bookworm-slim AS package
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci --ignore-scripts
@@ -14,7 +14,7 @@ COPY images images
 COPY README.md CHANGELOG.md LICENSE ./
 RUN npm run package
 
-FROM codercom/code-server:4.145.2
+FROM codercom/code-server:4.151.0
 COPY --from=package --chown=coder:coder /app/claude-limits-meter-*.vsix /home/coder/claude-limits-meter.vsix
 RUN code-server --install-extension /home/coder/claude-limits-meter.vsix && rm /home/coder/claude-limits-meter.vsix
 
