@@ -1,12 +1,12 @@
 # Releasing
 
 A release is a version in `package.json`, a matching entry in `CHANGELOG.md`, and a merge to `main`. Nothing is
-triggered by hand.
+triggered by hand. The Marketplace page shows `README.md` and `CHANGELOG.md` as they are in the `.vsix`.
 
 ## Cutting a release
 
-1. On your branch, run the `changelog` skill (or do its steps by hand, see [CONTRIBUTING.md](../CONTRIBUTING.md)).
-   It bumps `package.json`, `package-lock.json` and `CHANGELOG.md` together and commits them.
+1. On your branch, bump the version and add the changelog entry
+   ([CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-releases)).
 2. Open the pull request. CI checks that the version matches the changelog and that no release has used it yet.
 3. Merge it. [`release.yaml`](../.github/workflows/release.yaml) then:
    - does not run the tests again: `main` takes only a pull request whose required checks passed on a branch that was up
@@ -23,9 +23,9 @@ release, so the workflow builds the `.vsix` once more, creates no release and fi
 
 ## Publishing to the VS Code Marketplace
 
-Off until you opt in, because it publishes to the world. It uses the Marketplace's *trusted publishing*: the workflow
-proves to the Marketplace that it is this repository's `release.yaml` (an OIDC token from GitHub), so there is no
-token to create, store or renew.
+Only while the `PUBLISH_TO_MARKETPLACE` variable is `true`, because it publishes to the world. It uses the Marketplace's
+*trusted publishing*: the workflow proves to the Marketplace that it is this repository's `release.yaml` (an OIDC token
+from GitHub), so there is no token to create, store or renew. To set it up:
 
 1. **Publisher.** The `publisher` in `package.json` (`albertobaraza`) must be one you own at
    <https://marketplace.visualstudio.com/manage>.
@@ -50,14 +50,6 @@ Both release jobs run only on `main` (`github.ref == 'refs/heads/main'`), so a m
 stops after the tests. The policy above does not look at the branch, and an empty Environment accepts any run of
 `release.yaml`: for a second lock, create a GitHub environment (for example `marketplace`) limited to `main`, fill in the
 policy's *Environment* with its name and add the same `environment:` to the `publish` job.
-
-## Before the first public release
-
-- Make the repository public (the README, issue and homepage links in the listing point at it) and run
-  `scripts/protect-main.sh --apply`, which GitHub only allows on a public repository on a free account.
-- The commits carry the author e-mail you committed with; they become public with the repository.
-- Add an `icon` (a 128x128 PNG, not Anthropic's logo) to `package.json` and the package.
-- The Marketplace page shows `README.md` and `CHANGELOG.md` as they are in the `.vsix`.
 
 ## If a release is wrong
 
