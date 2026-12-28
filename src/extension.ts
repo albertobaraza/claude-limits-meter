@@ -19,6 +19,7 @@ import {
   nextPollDelay,
   pollIntervalMs,
   retryAt,
+  timerChecks,
   userSetting,
   type State,
 } from "./state";
@@ -324,7 +325,8 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     clearTimeout(timer);
     timer = setTimeout(async () => {
       if (disposed) return;
-      if (vscode.window.state.focused) await poll(); // nobody is looking at an unfocused window
+      // Nobody is looking at an unfocused window, so it does not check unless the user asked for it.
+      if (timerChecks(vscode.window.state.focused, cfg().get<unknown>("checkWhenUnfocused"))) await poll();
       schedule();
     }, nextPollDelay(state, intervalMs())); // longer than the interval while Claude is rate limiting us
   }

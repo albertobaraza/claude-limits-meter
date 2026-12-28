@@ -93,6 +93,15 @@ export function userSetting<T>(
   };
 }
 
+/**
+ * Whether the timer checks at this tick. A window nobody is looking at does not, unless the user asked for it
+ * (`checkWhenUnfocused`): the bar then keeps up while VS Code is in the background, at the price of its requests. Only a
+ * real `true` switches it on (a hand-edited string "false" does not).
+ */
+export function timerChecks(focused: boolean, whenUnfocused: unknown): boolean {
+  return focused || whenUnfocused === true;
+}
+
 /** The time (epoch ms) before which no request may be sent, or 0 when we are not rate limited. */
 export function retryAt(state: State): number {
   return state.status === "rateLimited" ? state.retryAt : 0;

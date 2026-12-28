@@ -45,7 +45,7 @@ export const MAX_RUNS = 400;
 
 /**
  * The longest time between two readings that still draws as an unbroken line: two checks missed, and some slack. A window
- * checks every `intervalMs` while it is focused; a longer silence means nobody was checking.
+ * checks every `intervalMs` while it checks at all (see `timerChecks` in state.ts); a longer silence means nobody was.
  */
 export function maxGapMs(intervalMs: number): number {
   return 2 * intervalMs + 30_000;

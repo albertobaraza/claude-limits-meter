@@ -440,8 +440,8 @@ export function chartPage(input: ChartPageInput): string {
       section("fiveHour", history.fiveHour, resetMs(input.snapshot?.fiveHourReset), now) +
       section("sevenDay", history.sevenDay, resetMs(input.snapshot?.sevenDayReset), now) +
       weekDetail(input.snapshot, now) +
-      `<p class="note">Drawn from the checks the status bar already makes, while a VS Code window is focused: this page never ` +
-      `asks for a reading. A window's line is cleared when it resets.` +
+      `<p class="note">Drawn from the checks the status bar already makes: this page never asks for a reading. ` +
+      `A window's line is cleared when it resets.` +
       (input.snapshot ? ` Last checked ${clockTime(input.snapshot.checkedAt)}.` : "") +
       `</p>`;
   }

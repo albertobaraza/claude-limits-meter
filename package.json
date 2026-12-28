@@ -144,7 +144,13 @@
             "minimum": 60,
             "maximum": 86400,
             "order": 4,
-            "description": "Seconds between usage checks. Checks pause while the window is not focused."
+            "markdownDescription": "Seconds between usage checks. Checks pause while the window is not focused, unless `#claudeLimitsMeter.checkWhenUnfocused#` is on."
+          },
+          "claudeLimitsMeter.checkWhenUnfocused": {
+            "type": "boolean",
+            "default": false,
+            "order": 5,
+            "markdownDescription": "Keep checking while the VS Code window is not focused, at the same interval. For when you use Claude Code in a terminal outside VS Code and want the status bar to keep up. It asks Claude as often in the background as in the foreground."
           }
         }
       },

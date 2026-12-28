@@ -9,6 +9,7 @@ const {
   checkAllowedAt,
   CHECK_GAP_MS,
   firstCheckDelayMs,
+  timerChecks,
   DEFAULT_BACKOFF_MS,
   MAX_BACKOFF_MS,
   pollIntervalMs,
@@ -722,4 +723,13 @@ test("a Keychain that did not answer is no proof the login is gone: nothing shar
   const before = structuredClone(store.records);
   assert.deepEqual(await asked(counting({ token: { kind: "none", unsure: true } }), OLD, store), { status: "noCreds" });
   assert.deepEqual(store.records, before);
+});
+
+test("the timer checks in a focused window, and in one that is not only when the setting is a real true", () => {
+  assert.equal(timerChecks(true, false), true);
+  assert.equal(timerChecks(true, undefined), true);
+  assert.equal(timerChecks(false, false), false);
+  assert.equal(timerChecks(false, undefined), false);
+  assert.equal(timerChecks(false, "true"), false, "a hand-edited string is not the switch");
+  assert.equal(timerChecks(false, true), true);
 });

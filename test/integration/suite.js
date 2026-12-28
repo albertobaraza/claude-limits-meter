@@ -111,6 +111,7 @@ const checks = {
   "settings are contributed with safe defaults"() {
     const cfg = vscode.workspace.getConfiguration("claudeLimitsMeter");
     assert.equal(cfg.get("pollIntervalSeconds"), 60);
+    assert.equal(cfg.get("checkWhenUnfocused"), false, "a window nobody is looking at asks nothing unless asked to");
     assert.equal(cfg.get("showWeekly"), false, "the bar shows the 5-hour session alone unless asked");
     assert.equal(cfg.get("showResetTime"), false, "the bar shows the usage without its reset time unless asked");
     assert.equal(cfg.get("resetTimeFormat"), "timeLeft", "a reset is shown as the time left unless asked");
