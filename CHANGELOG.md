@@ -4,6 +4,20 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-28
+
+### Added
+
+- **`claudeLimitsMeter.checkWhenUnfocused`**: keep checking while the VS Code window is not focused, at the same interval. For when you use Claude Code in a terminal outside VS Code and want the status bar to keep up. It is off by default, since it asks Claude as often in the background as in the foreground.
+
+### Fixed
+
+- The status bar no longer keeps the old percentage of a session or a week that has reset since the last reading. In a window nobody had focused for a while it could stand there for hours, in yellow if it was high; it now shows `–` until the next check.
+- `claude-limits` no longer answers "limit reached" from an old reading of a session or a week that has reset since: that window prints as `– (has reset)` and reaches no limit, so a script or a Claude Code hook is not stopped by a limit that is over.
+- After you sign out of Claude Code, the last reading and the charts' history are removed from the file the VS Code windows share, instead of staying on disk.
+- The extension starts for a user with no home folder (a container run under an arbitrary user id) instead of failing.
+- **Claude Limits Meter: Open Credentials File** on a Mac with no credentials file says that Claude Code keeps its login in the Keychain there, instead of telling you to sign in.
+
 ## [0.13.1] - 2026-12-18
 
 ### Changed
