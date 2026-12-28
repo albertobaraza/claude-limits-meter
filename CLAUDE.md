@@ -5,8 +5,8 @@
 An unofficial VS Code extension that shows a Claude Code login's **5-hour session** and **7-day weekly** usage in the
 status bar (`README.md` has the user-facing description). It reads Claude Code's own login (a credentials file, or the
 macOS Keychain) and asks Anthropic's undocumented `/api/oauth/usage` endpoint for the numbers. It is a small,
-dependency-free TypeScript extension: there is no server and no runtime dependency, and keeping it that way is part of its
-security story.
+dependency-free TypeScript extension: there is no runtime dependency, and the one server it has, the telemetry endpoint in
+`telemetry/`, never sees a login. Keeping it that way is part of its security story.
 
 ## Setup
 
@@ -77,10 +77,9 @@ header comment says what it holds and why; this is the map:
 - **`report.ts`**: *Report a Problem*'s Markdown: versions, the system, where the login was found, the state, the
   settings and the last log lines, with the home folder written `~` and no usage numbers. It sends nothing.
 - **`telemetry.ts`**: the anonymous event (system, versions, where the login was found, whether a check worked), when
-  one is due (once a day, and once per new failure), when sending is allowed, and the sender. **Inert for now:**
-  `TELEMETRY_URL` is empty until the endpoint in `telemetry/` (a dependency-free server for Cloud Run, not in the
-  package) is deployed, and with no address nothing is sent and no notice is shown. The day it is set, the rules below
-  and the README's "Privacy and security" change with it.
+  one is due (once a day, and once per new failure), when sending is allowed, and the sender. `TELEMETRY_URL` is the
+  endpoint in `telemetry/`: a dependency-free server on Cloud Run, not in the package, which the owner deploys by hand
+  with `telemetry/deploy.sh` (`telemetry/README.md`).
 - **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (skipped while the window is unfocused unless `checkWhenUnfocused` is on), the
   charts' webview tab and view, the commands, the settings and answering a program's request. Keep logic out of it: it
   is covered by the integration test, not the unit tests.
@@ -111,11 +110,18 @@ the UI side.
   check, a minute after the last one at the earliest (`checkAllowedAt` with `CHECK_GAP_MS.request`) and never during a 429 wait. `commandLine` is
   read from User settings only, like renewal: it makes the extension write outside its storage folder.
 - **No runtime dependencies.** `devDependencies` only. A new runtime dependency needs a reason in the PR.
-- **The only hosts contacted** are `api.anthropic.com` (usage) and, when renewal is on, `console.anthropic.com`. No
-  telemetry. The two links out, *Open Usage in Browser* and *Report a Problem*, hand a fixed address (`USAGE_PAGE_URL`
-  in `view.ts`, `ISSUES_URL` in `report.ts`) to the user's browser through `vscode.env.openExternal`: the extension
-  never requests those pages and adds nothing to the address. The report is pasted by the user, never sent from here.
-  `README.md` ("Privacy and security") says so; change one, change the other.
+- **The only hosts contacted** are `api.anthropic.com` (usage), when renewal is on `console.anthropic.com`, and the
+  telemetry endpoint (`TELEMETRY_URL`), which never gets a token. The two links out, *Open Usage in Browser* and *Report
+  a Problem*, hand a fixed address (`USAGE_PAGE_URL` in `view.ts`, `ISSUES_URL` in `report.ts`) to the user's browser
+  through `vscode.env.openExternal`: the extension never requests those pages and adds nothing to the address. The report
+  is pasted by the user, never sent from here. `README.md` ("Privacy and security") says so; change one, change the other.
+- **Telemetry carries nothing of the user.** An event is built field by field from fixed lists (`telemetryEvent`) and
+  the endpoint accepts nothing else (`validate` in `telemetry/server.js`; a unit test sends every event the one can build
+  through the other): no token, no `loginId`, no usage number, no path, no name, no free text, and no identifier of a
+  user, a machine or an installation. Nothing is sent before the notice has been up ten minutes, while VS Code's
+  own telemetry is not on (`vscode.env.isTelemetryEnabled`), or with `claudeLimitsMeter.telemetry` off (User settings
+  only); a development build sends to nobody, and a test host only to the loopback. A new field changes the server, the README's list and the changelog with it: what
+  leaves a machine is never widened quietly.
 - **Only a test host may redirect those hosts, and only to the loopback.** `TEST_ENV` (`claude.ts`) names the
   environment variables the integration test sets to point the extension at its fake API; `extension.ts` reads them only
   when `context.extensionMode === Test`, and `testOverrides` throws on any URL that is not `http://` on `127.0.0.1`,
@@ -137,7 +143,7 @@ below the thresholds. There is no linter: `tsc` in strict mode is the static che
 - **`test/integration/`**, the real VS Code: `run.js` starts it with a throwaway HOME and a fake Claude API
   (`fake-api.js`, steered over HTTP by the suite), and `suite.js` runs inside the extension host with no framework,
   walking the one live extension through the states the API can put it in (no login, 200, 429, 401, 500, renewal, another
-  window's reading or 429, a program's request). It reads the status-bar item through `TestApi`, whose `checkNow()`
+  window's reading or 429, a program's request, the telemetry notice and its events). It reads the status-bar item through `TestApi`, whose `checkNow()`
   forgets the shared file unless told not to (the suite plays another window by writing it, and a program by leaving a
   request), and under a check that fails it prints what the extension logged meanwhile (`TestApi.logLines`): CI keeps no
   Output channel. It writes fake logins only inside the throwaway HOME (`assertThrowaway` in `common.js`), and `homeEnv`

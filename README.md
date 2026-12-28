@@ -40,8 +40,9 @@ Under them, **This week in detail** splits the week by model and by product, whe
 **For scripts and coding agents.** An opt-in [`claude-limits` command](#from-scripts-and-coding-agents) answers "is
 there room left?" with its exit status, so a long job, or Claude Code itself, stops before a limit cuts it off halfway.
 
-**Light and private.** One request a minute while a window is focused, shared by all your VS Code windows. No telemetry
-and no runtime dependencies ([privacy and security](#privacy-and-security)).
+**Light and private.** One request a minute while a window is focused, shared by all your VS Code windows. Your token
+goes only to Anthropic, the one thing sent anywhere else is an anonymous daily diagnostic you can switch off, and there
+are no runtime dependencies ([privacy and security](#privacy-and-security)).
 
 ## Getting started
 
@@ -82,8 +83,9 @@ The number is always the last reading, which the hover dates; `–` stands for o
 | `claudeLimitsMeter.refreshExpiredToken` | `false` | Renew an expired token from here ([read this first](#when-the-token-expires)). |
 | `claudeLimitsMeter.clientId` | `""` | OAuth client id for the renewal; empty detects it. |
 | `claudeLimitsMeter.commandLine` | `false` | Let scripts and coding agents read your usage ([below](#from-scripts-and-coding-agents)). |
+| `claudeLimitsMeter.telemetry` | `true` | Send anonymous diagnostics, about once a day ([what is sent](#privacy-and-security)). |
 
-The last three are read from your User settings only: a workspace cannot switch them on.
+The last four are read from your User settings only: a workspace cannot change them.
 
 ## Commands
 
@@ -156,8 +158,22 @@ there. [Details](docs/HOW-IT-WORKS.md#when-the-token-expires).
 ## Privacy and security
 
 - Your access token goes **only to `api.anthropic.com`**, to read your usage, and with token renewal on also to
-  `console.anthropic.com`. Nothing else is contacted, there is **no telemetry**, and no setting or environment variable
-  of the installed extension changes where your token is sent.
+  `console.anthropic.com`. No setting or environment variable of the installed extension changes where your token is
+  sent.
+- **Anonymous diagnostics** go to the extension's own endpoint, `claude-limits-meter-telemetry-hwj7m7sjcq-uc.a.run.app` (Google
+  Cloud Run), and nothing else is contacted. They are how we learn whether the extension works on systems we cannot try
+  ourselves. At most once a day, and once more for each new kind of failure that day, it sends:
+  - your system (Linux, macOS or Windows), its architecture, and the kind of remote, if any (WSL, SSH, a container);
+  - the versions of VS Code and of the extension;
+  - where your Claude Code login was found (the Keychain, the file, nowhere), never the login;
+  - whether reading your usage worked, and for a failure its kind (`http-500`, `timeout`), never its text;
+  - which settings are on, as yes or no.
+
+  **Never** a token, a usage number, a path, a name, or anything that identifies you, your machine or your
+  installation, and the endpoint keeps no address. A notice says so once, and nothing is sent until ten minutes after
+  it; each event sent is written in the *Claude Limits Meter* Output channel. To switch it off, turn off
+  **`claudeLimitsMeter.telemetry`**; nothing is sent either unless VS Code's own `telemetry.telemetryLevel` is `all`.
+  The endpoint's code is [in this repository](telemetry/).
 - *Open Usage in Browser* and *Report a Problem* each hand a fixed address to your browser: no token, reading or
   identifier is added to it, and the extension never requests those pages itself. The report is yours to paste.
 - What it keeps on disk holds **no token**: one small file, readable by you only, through which your VS Code windows

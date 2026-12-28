@@ -147,3 +147,28 @@ Code to do it. It is **off by default**:
   `claudeLimitsMeter.clientId`).
 - It never writes to the macOS Keychain, so it has no effect on a login stored there.
 - When a renewal rewrites a credentials file that other users could read, the file is made readable by you only (mode 600).
+
+## Anonymous diagnostics
+
+The extension tells its own endpoint, once a day, which system it runs on and whether reading your usage worked. Nobody
+here can try it on every system, and this is how a release that breaks on one of them is noticed. The README's
+[Privacy and security](../README.md#privacy-and-security) lists what is sent; this is how.
+
+- **When.** After a check, if the day (UTC) has had no event yet from this machine, a `daily` event goes; after it, anything
+  but a good reading that the day's events have not told yet (no login, an expired token, a pause Claude asked for, an
+  error of a new kind) goes as a `problem` event, four a day at most. An event the endpoint did not take is not sent again.
+- **What.** One small JSON object, every field one of a fixed list of values:
+
+  ```json
+  {"v":1,"event":"daily","extension":"0.14.0","vscode":"1.125.0","platform":"darwin","arch":"arm64","remote":"none","login":"keychain","status":"ok","settings":{"showWeekly":true,"showResetTime":false,"clockTime":false,"checkWhenUnfocused":false,"refreshExpiredToken":false,"commandLine":false,"customInterval":false}}
+  ```
+
+  There is nothing in it to tell one machine from another, so two events cannot be linked to each other or to you.
+- **Before the first one.** A notice says what is sent, once, with **Turn Off** and **Details**. Nothing is sent until
+  ten minutes after it went up, so switching it off comes first for whoever wants to.
+- **Switching it off.** `claudeLimitsMeter.telemetry` in your User settings; a workspace cannot change it. It also
+  follows VS Code's own switch: nothing is sent unless `telemetry.telemetryLevel` is `all`.
+- **Seeing it.** Each event sent is written, whole, in the *Claude Limits Meter* Output channel.
+- **Where it goes.** A server of one file on Google Cloud Run, [in this repository](../telemetry/), which checks each
+  field against the same lists, keeps the event as one log line for 30 days, and keeps neither the caller's address nor
+  anything else about the request.

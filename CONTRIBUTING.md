@@ -137,7 +137,8 @@ with "ambiguous argument 'origin/HEAD...'", the clone has no remote HEAD: `git r
 
 **Who is lower-trust here**, which the skill asks before it calls anything a vulnerability:
 
-- the network, and whatever answers for `api.anthropic.com` and `console.anthropic.com` (a proxy, a captive portal);
+- the network, and whatever answers for `api.anthropic.com`, `console.anthropic.com` and the telemetry endpoint (a proxy,
+  a captive portal), and whoever calls that endpoint, which anyone can;
 - the repository open in the window: its `.vscode/settings.json` and files are written by someone other than the user;
 - other accounts on a shared machine (who can read the credentials file), and anyone who can open a pull request or run the
   release workflow.

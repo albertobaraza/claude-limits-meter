@@ -2,7 +2,8 @@
 
 ## What this extension handles
 
-Your Claude Code login: it reads it, and sends the access token only to Anthropic. The README's
+Your Claude Code login: it reads it, and sends the access token only to Anthropic. Its anonymous diagnostics go to an
+endpoint of its own and carry nothing of the login. The README's
 ["Privacy and security"](README.md#privacy-and-security) is the authoritative list of what goes where and what is kept.
 
 ## Reporting a vulnerability
@@ -21,6 +22,9 @@ fixed version is available.
 - With `claudeLimitsMeter.commandLine` on: a token or a fingerprint of one in the folder other programs read, the
   `claude-limits` command reading a login or using the network, or a way to make the extension ask Claude more often
   than once a minute through it.
+- A diagnostics event that carries a token, a usage number, a path or anything that identifies a person, a machine or
+  an installation; one sent with `claudeLimitsMeter.telemetry` off, with VS Code's own telemetry below `all`, or before
+  the notice; or a way to make the endpoint in `telemetry/` store anything but such an event.
 - A packaged `.vsix` that contains more than the extension (secrets, sources, tooling).
 
 ## Out of scope
