@@ -43,7 +43,7 @@ from here without stripping them first**, or it installs into the developer's ow
 
 ## Architecture
 
-Twelve modules in `src/`, all but `extension.ts` free of any `vscode` import, so plain node tests them. Each one's
+Thirteen modules in `src/`, all but `extension.ts` free of any `vscode` import, so plain node tests them. Each one's
 header comment says what it holds and why; this is the map:
 
 - **`claude.ts`**: the login (macOS Keychain, then `~/.claude/.credentials.json`; the file only on Linux, Windows, WSL
@@ -74,6 +74,8 @@ header comment says what it holds and why; this is the map:
 - **`cli.ts`**: the `claude-limits` command, shipped as `out/cli.js`: prints the reading and answers with its exit
   status (0 room, 1 a limit is reached, 2 cannot tell). `run()` takes the folder, the clock and the streams as
   arguments, which is how the tests drive it.
+- **`report.ts`**: *Report a Problem*'s Markdown: versions, the system, where the login was found, the state, the
+  settings and the last log lines, with the home folder written `~` and no usage numbers. It sends nothing.
 - **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (skipped while the window is unfocused unless `checkWhenUnfocused` is on), the
   charts' webview tab and view, the commands, the settings and answering a program's request. Keep logic out of it: it
   is covered by the integration test, not the unit tests.
@@ -105,8 +107,9 @@ the UI side.
   read from User settings only, like renewal: it makes the extension write outside its storage folder.
 - **No runtime dependencies.** `devDependencies` only. A new runtime dependency needs a reason in the PR.
 - **The only hosts contacted** are `api.anthropic.com` (usage) and, when renewal is on, `console.anthropic.com`. No
-  telemetry. The one link out, *Open Usage in Browser*, hands the fixed `USAGE_PAGE_URL` (`view.ts`) to the user's browser
-  through `vscode.env.openExternal`: the extension never requests that page and adds nothing to the address.
+  telemetry. The two links out, *Open Usage in Browser* and *Report a Problem*, hand a fixed address (`USAGE_PAGE_URL`
+  in `view.ts`, `ISSUES_URL` in `report.ts`) to the user's browser through `vscode.env.openExternal`: the extension
+  never requests those pages and adds nothing to the address. The report is pasted by the user, never sent from here.
   `README.md` ("Privacy and security") says so; change one, change the other.
 - **Only a test host may redirect those hosts, and only to the loopback.** `TEST_ENV` (`claude.ts`) names the
   environment variables the integration test sets to point the extension at its fake API; `extension.ts` reads them only

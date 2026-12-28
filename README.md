@@ -96,6 +96,8 @@ rest except the charts' panel view:
 - **Open Usage in Browser**: [claude.ai/settings/usage](https://claude.ai/settings/usage), Claude's own usage page.
 - **Open Credentials File**: the Claude Code login file. It contains live tokens: mind your screen sharing.
 - **Open Settings**: this extension's settings.
+- **Report a Problem**: a report to paste into an issue: your system, the versions, where the login was found, the state
+  and the last log lines. No token and no usage numbers. It is shown and copied, and sent only if you send it.
 
 ## From scripts and coding agents
 
@@ -156,8 +158,8 @@ there. [Details](docs/HOW-IT-WORKS.md#when-the-token-expires).
 - Your access token goes **only to `api.anthropic.com`**, to read your usage, and with token renewal on also to
   `console.anthropic.com`. Nothing else is contacted, there is **no telemetry**, and no setting or environment variable
   of the installed extension changes where your token is sent.
-- *Open Usage in Browser* hands a fixed address to your browser: no token, reading or identifier is added to it, and
-  the extension never requests that page itself.
+- *Open Usage in Browser* and *Report a Problem* each hand a fixed address to your browser: no token, reading or
+  identifier is added to it, and the extension never requests those pages itself. The report is yours to paste.
 - What it keeps on disk holds **no token**: one small file, readable by you only, through which your VS Code windows
   share their readings and the charts, and with `commandLine` on the command's folder. Your login is never written
   unless you turn on `refreshExpiredToken`, and then only in the credentials file.
@@ -168,9 +170,9 @@ windows share what they find, and what is kept on disk.
 
 ## Feedback and contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/albertobaraza/claude-limits-meter/issues). Reports from
-Windows and macOS are especially welcome: CI tests all three systems in a real VS Code, but daily use so far is on Linux
-(WSL). To work on the extension, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability,
+Found a bug or have an idea? [Open an issue](https://github.com/albertobaraza/claude-limits-meter/issues); **Report a
+Problem** in the menu writes the details for you. Reports from Windows and macOS are especially welcome: CI tests all
+three systems in a real VS Code, but daily use so far is on Linux (WSL). To work on the extension, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability,
 [SECURITY.md](SECURITY.md).
 
 Thanks to [Claude Usage Bar](https://github.com/Harsh1210/claude-usage-bar) by Harsh Agarwal (MIT), whose source helped
