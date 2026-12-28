@@ -78,6 +78,7 @@ The number is always the last reading, which the hover dates; `–` stands for o
 | `claudeLimitsMeter.showResetTime` | `false` | Show when each window resets, after its usage. |
 | `claudeLimitsMeter.resetTimeFormat` | `timeLeft` | `timeLeft` for how long until the reset, `clockTime` for when: `42% (15:40)`, `18% (Mon 03:00)`. |
 | `claudeLimitsMeter.pollIntervalSeconds` | `60` | Seconds between checks (60 to 86400). No checks while the window is unfocused. |
+| `claudeLimitsMeter.checkWhenUnfocused` | `false` | Keep checking while the window is unfocused, for when you use Claude Code in a terminal outside VS Code. |
 | `claudeLimitsMeter.refreshExpiredToken` | `false` | Renew an expired token from here ([read this first](#when-the-token-expires)). |
 | `claudeLimitsMeter.clientId` | `""` | OAuth client id for the renewal; empty detects it. |
 | `claudeLimitsMeter.commandLine` | `false` | Let scripts and coding agents read your usage ([below](#from-scripts-and-coding-agents)). |
@@ -109,7 +110,7 @@ $ echo $?
 ```
 
 The exit status is the answer: **0** there is room, **1** a limit is reached, **2** it cannot tell. Anything but 0 means
-"do not start".
+"do not start". A window that has reset since the reading was taken prints as `5h – (has reset)` and reaches no limit.
 
 | Option | |
 | --- | --- |

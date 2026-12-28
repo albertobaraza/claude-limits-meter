@@ -10,7 +10,7 @@ covers, in [CLAUDE.md](CLAUDE.md).
 bash scripts/setup.sh
 ```
 
-It checks Node (22+), installs the dependencies and, if [pre-commit](https://pre-commit.com) is installed
+It checks Node (24.5+), installs the dependencies and, if [pre-commit](https://pre-commit.com) is installed
 (`pipx install pre-commit`), the git hooks. Then, to watch a change work:
 
 - **F5** in VS Code runs the extension in a development window (`.vscode/launch.json`). The status-bar item says `DEV`.
@@ -38,7 +38,8 @@ A change to the logic comes with a test. Code that needs the `vscode` API stays 
 
 ## Commit style
 
-Every commit is a one-liner, `<type>: <description>`:
+A commit's first line is `<type>: <description>`, at most 100 characters. That line is usually the whole message; a body
+is allowed and not checked:
 
 ```
 feat: Keychain login read on macOS
@@ -153,7 +154,7 @@ and point it at the checklists that fit the change. They are in the skill's fold
 | --- | --- |
 | The login: reading the credentials file or the Keychain, writing a renewed one back | [`DESKTOP-MOBILE-AND-LOCAL-IPC.md`](.claude/skills/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md) (local-file and credential-store classes) |
 | The requests to Anthropic: the token refresh, the usage call, redirects, what an error or response may carry | [`WEB-PROTOCOL-AND-AUTH.md`](.claude/skills/security-audit/WEB-PROTOCOL-AND-AUTH.md) (token and key exposure; the identity classes mostly do not apply, we are a client) |
-| Workflows, `release.yaml`, trusted publishing, Dependabot, the `.vsix` contents (`.vscodeignore`) | [`SUPPLY-CHAIN-AND-RELEASE.md`](.claude/skills/security-audit/SUPPLY-CHAIN-AND-RELEASE.md) (CI, release authorization, plugin trust) |
+| Workflows, `release.yaml`, trusted publishing, Dependabot, the `.vsix` contents (`files` in `package.json`) | [`SUPPLY-CHAIN-AND-RELEASE.md`](.claude/skills/security-audit/SUPPLY-CHAIN-AND-RELEASE.md) (CI, release authorization, plugin trust) |
 | The command line: the folder other programs read and leave requests in, the launcher | [`DESKTOP-MOBILE-AND-LOCAL-IPC.md`](.claude/skills/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md) (local-file and local-IPC classes) |
 | Text from outside shown in the tooltip, the menu or the charts' page | [`ATTACK-CLASSES.md`](.claude/skills/security-audit/ATTACK-CLASSES.md) (injection), and [`CLIENT-SIDE.md`](.claude/skills/security-audit/CLIENT-SIDE.md) for the charts' webview |
 

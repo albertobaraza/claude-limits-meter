@@ -22,6 +22,9 @@ and what it keeps on disk. To work on the code, see [CONTRIBUTING.md](../CONTRIB
 - A window that is not focused does not check on its timer. It checks once when it starts, when a program asks through
   the [command line](#from-the-command-line), and at once when it is focused again if its last check is older than the
   interval.
+- `claudeLimitsMeter.checkWhenUnfocused` keeps the timer going in a window that is not focused, at the same interval:
+  for when Claude Code runs in a terminal outside VS Code. It is off by default, since it asks Claude all day for a
+  status bar nobody may be looking at.
 
 ## Rate limits
 
@@ -57,7 +60,9 @@ The file holds:
   account.
 
 It holds **no token**, it is readable by you only (mode 600), and if it cannot be read or written the extension works as
-if there were no other windows.
+if there were no other windows. When there is no login any more (you signed out of Claude Code), the next check removes
+it. Only when that is sure: not when the macOS Keychain could not be asked, or the credentials file is there and could
+not be read.
 
 Claude Code renews its token every few hours, and the fingerprint changes with it. The charts carry on across that: a
 window's points are kept when the first reading under the new token is plainly of the same window (it resets at the same
@@ -77,8 +82,11 @@ With `claudeLimitsMeter.commandLine` on, the extension also serves other program
 - `claude-limits.cjs` is a launcher the extension writes each time it starts. It runs the command inside the installed
   extension, whose own path changes with every version. On Linux and macOS it is executable, so it also runs without
   the `node` in front.
-- With no option the command prints the last reading, whatever its age. Use `--fresh` when the answer matters: VS Code
-  does not check while it is not focused, which is exactly when an agent is working by itself.
+- With no option the command prints the last reading, whatever its age. Use `--fresh` when the answer matters: unless
+  `checkWhenUnfocused` is on, VS Code does not check while it is not focused, which is exactly when an agent is working
+  by itself.
+- A window that has reset since the reading was taken has no number any more: it prints as `– (has reset)`, and
+  `--max-5h` and `--max-7d` do not count it, so an old reading of a window that is over never says "limit reached".
 - `--fresh` asks for a new reading by leaving a file named `refresh-request` in the folder. Every window watches the
   folder and exactly one takes the request (the one that creates `refresh-request.taken`, which only one can), and that
   one checks, **focused or not**. The answer is the usage file changing.

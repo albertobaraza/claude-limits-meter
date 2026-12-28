@@ -11,7 +11,7 @@ security story.
 ## Setup
 
 ```bash
-bash scripts/setup.sh      # checks Node (22+), installs dependencies and the git hooks
+bash scripts/setup.sh      # checks Node (24.5+), installs dependencies and the git hooks
 ```
 
 ## Commands
@@ -74,7 +74,7 @@ header comment says what it holds and why; this is the map:
 - **`cli.ts`**: the `claude-limits` command, shipped as `out/cli.js`: prints the reading and answers with its exit
   status (0 room, 1 a limit is reached, 2 cannot tell). `run()` takes the folder, the clock and the streams as
   arguments, which is how the tests drive it.
-- **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (skipped while the window is unfocused), the
+- **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (skipped while the window is unfocused unless `checkWhenUnfocused` is on), the
   charts' webview tab and view, the commands, the settings and answering a program's request. Keep logic out of it: it
   is covered by the integration test, not the unit tests.
 
@@ -94,9 +94,11 @@ the UI side.
   The one thing that crosses a change of token is the charts' history, and only through `carriedOver`: a window's series
   is kept when that window resets at the very time the new token's reading gives and its usage has not gone down, which is
   how a renewal is told from another account. The reading on the status bar never crosses.
-- **The charts never cause a request.** They draw only the readings the existing checks took (the timer while a window is
-  focused, Refresh Now, a program's request), so a stretch nobody checked is a gap, drawn as one (dotted) once it is long enough to see: 2% of the window. Opening, showing or
-  redrawing the charts reads the shared file and nothing else, and there is no setting that checks while unfocused.
+- **The charts never cause a request.** They draw only the readings the existing checks took (the timer, Refresh Now, a
+  program's request), so a stretch nobody checked is a gap, drawn as one (dotted) once it is long enough to see: 2% of
+  the window. Opening, showing or redrawing the charts reads the shared file and nothing else. The timer runs while a
+  window is focused; `checkWhenUnfocused` (off by default) keeps it going in one that is not (`timerChecks` in
+  `state.ts`), and that is the status bar's check, not the charts'.
 - **The command line never touches a login.** `export.ts` and `cli.ts` do not import `claude.ts`, only `format.ts` and
   `util.ts` (a unit test reads their `require`s), the usage file has no `loginId`, and the only thing a program can make the extension do is one ordinary
   check, a minute after the last one at the earliest (`checkAllowedAt` with `CHECK_GAP_MS.request`) and never during a 429 wait. `commandLine` is
@@ -160,7 +162,7 @@ below the thresholds. There is no linter: `tsc` in strict mode is the static che
   only once the `pr` skill's local gate (CI's checks, run locally) passes. A branch of its own only for work that must
   ship apart, such as an urgent fix.
 - **The generic skills** (`commit`, `changelog`, `pr`, `ci`, `merge`, `todo`, `auto`) are the same file in every repo, copied from
-  [albertorga/claude](https://github.com/albertorga/claude): change them there, never here. What is this repo's own (its board, how its
+  the owner's template (`.claude/skills/template.json` holds their checksums): change them there, never here. What is this repo's own (its board, how its
   version is set, the local gate, what a merge starts) is in [`.claude/repo.md`](.claude/repo.md).
 - **Auto mode**, which the user switches on with `/auto on` and which is on only while the flag file
   named in `.claude/skills/auto/SKILL.md` exists, adds the picking: Claude takes issues by priority
@@ -185,7 +187,7 @@ below the thresholds. There is no linter: `tsc` in strict mode is the static che
   (1.125.0 and stable on Linux, stable on macOS and Windows); and the UI test of the packaged `.vsix` on Linux.
 - `.github/workflows/ci.yml`, on PRs to `main`: `package.json`'s version matches the top `CHANGELOG.md` entry, and a
   change to `src/` or `package.json` has a version no release has used and a changelog entry
-  (`scripts/release-metadata.js`); every commit is a conventional one-liner (`scripts/check-commit-message.js`); the
+  (`scripts/release-metadata.js`); every commit's first line is a conventional `<type>: <description>` (`scripts/check-commit-message.js`); the
   pre-commit hygiene hooks; `actionlint` over the workflows; and a Gitleaks scan of the full history.
 - `.github/workflows/release.yaml`, on push to `main`: the GitHub release of a version that has none and, while the
   `PUBLISH_TO_MARKETPLACE` variable is `true`, the Marketplace (`docs/RELEASING.md`). It does not test again: `main`
