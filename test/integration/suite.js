@@ -229,6 +229,22 @@ const checks = {
     assert.ok(!item.tooltip.includes("boom") && !item.tooltip.includes(FAKE_TOKENS.access), "the body must not be shown");
   },
 
+  async "Report a Problem shows what would be sent: the system, the state and the log, with no token and no home folder"() {
+    await vscode.commands.executeCommand("claudeLimitsMeter.reportProblem");
+    const report = vscode.window.activeTextEditor.document.getText();
+    try {
+      assertIn(report, `- System: ${process.platform} ${process.arch}, remote: none`, "the report");
+      assertIn(report, "- Claude Code login: found in the credentials file", "the report");
+      assertIn(report, "- State: error: Usage fetch failed: HTTP 500", "the report");
+      assertIn(report, "- Settings: showWeekly=false", "the report");
+      assertIn(report, "```text\n", "the report's log");
+      for (const token of Object.values(FAKE_TOKENS)) assert.ok(!report.includes(token), "a token must not be in the report");
+      assert.ok(!report.includes(home()), "the home folder is written ~");
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    }
+  },
+
   async "a redirect from the API is not followed: VS Code's own fetch never sends the token on to the host it names"() {
     // The same fake answers on `localhost`, which is another origin than the 127.0.0.1 the extension was given: a followed
     // redirect would show up as a second request carrying the token.

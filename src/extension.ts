@@ -7,6 +7,7 @@ import * as vscode from "vscode";
 import { chartMessage, chartPage } from "./chart";
 import { CREDS_PATH, ClaudeClient, SafeError, clientIdLookup, defaultOptions, testOverrides } from "./claude";
 import { UsageExport, stateDir } from "./export";
+import { ISSUES_URL, OPEN_ISSUE, problemReport, reportNotice } from "./report";
 import { FileSharedStore, watchFile } from "./shared";
 import {
   CHECK_GAP_MS,
@@ -23,6 +24,7 @@ import {
   userSetting,
   type State,
 } from "./state";
+import { homeDir } from "./util";
 import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, noCredentialsFile, statusView, type ResetTimeFormat } from "./view";
 
 const CMD_MENU = `${SETTINGS}.showMenu`;
@@ -34,6 +36,7 @@ const CHARTS_VIEW = `${SETTINGS}.chartsView`;
 const CMD_OPEN_USAGE = `${SETTINGS}.openUsage`;
 const CMD_OPEN_CREDS = `${SETTINGS}.openCredentials`;
 const CMD_OPEN_SETTINGS = `${SETTINGS}.openSettings`;
+const CMD_REPORT = `${SETTINGS}.reportProblem`;
 
 /**
  * What `activate()` hands to a test, outside the installed extension only: VS Code has no API to read a status-bar
@@ -62,7 +65,7 @@ export interface TestApi {
   logLines(): string[];
 }
 
-/** How many log lines a build that is not the installed extension keeps for `TestApi.logLines`. */
+/** How many log lines are kept in memory, for the problem report and, in a test, `TestApi.logLines`. */
 const LOG_LINES_KEPT = 500;
 
 export function activate(context: vscode.ExtensionContext): TestApi | undefined {
@@ -90,7 +93,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
   const logLine = (message: string) => {
     const line = `${new Date().toISOString()} ${message}`;
     log.appendLine(line);
-    if (dev && logged.push(line) > LOG_LINES_KEPT) logged.shift();
+    if (logged.push(line) > LOG_LINES_KEPT) logged.shift();
   };
 
   // What the other windows of this machine found out, so that all of them together ask the API about as often as one.
@@ -442,8 +445,40 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     await vscode.commands.executeCommand("workbench.action.openSettings", `@ext:${context.extension.id}`);
   }
 
+  /**
+   * What somebody with a problem can send us: shown first, so that it is read, then copied. Sending it is theirs to do,
+   * by pasting it into an issue: the extension only hands the fixed `ISSUES_URL` to the browser, and only when asked.
+   */
+  async function reportProblem() {
+    // Every setting the manifest declares, so that a new one is in the report without a line here.
+    const sections: { properties?: Record<string, unknown> }[] = context.extension.packageJSON.contributes?.configuration ?? [];
+    const keys = sections.flatMap((section) => Object.keys(section.properties ?? {})).map((key) => key.slice(SETTINGS.length + 1));
+    const text = problemReport({
+      extension: String(context.extension.packageJSON.version),
+      vscode: vscode.version,
+      platform: process.platform,
+      arch: process.arch,
+      remote: vscode.env.remoteName,
+      login: client.loginSeen,
+      state,
+      settings: Object.fromEntries(keys.map((key) => [key, cfg().get<unknown>(key)])),
+      log: logged,
+      home: homeDir(),
+      now: Date.now(),
+    });
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: "markdown", content: text }));
+    const copied = await vscode.env.clipboard.writeText(text).then(
+      () => true,
+      () => false,
+    );
+    // Not awaited: the notice stays until it is answered or dismissed, and the command is done once the report is on screen.
+    void vscode.window.showInformationMessage(reportNotice(copied), OPEN_ISSUE).then(async (picked) => {
+      if (picked && !(await vscode.env.openExternal(vscode.Uri.parse(ISSUES_URL)))) logLine(`Could not open ${ISSUES_URL} in a browser`);
+    });
+  }
+
   async function showMenu() {
-    const actions = { refresh: refreshNow, showCharts, openUsage, openCredentials, openSettings };
+    const actions = { refresh: refreshNow, showCharts, openUsage, openCredentials, openSettings, reportProblem };
     type Item = vscode.QuickPickItem & { run?: () => unknown };
     const items: Item[] = menuEntries(state).map((e) => ({
       label: e.label,
@@ -484,6 +519,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     vscode.commands.registerCommand(CMD_OPEN_USAGE, openUsage),
     vscode.commands.registerCommand(CMD_OPEN_CREDS, openCredentials),
     vscode.commands.registerCommand(CMD_OPEN_SETTINGS, openSettings),
+    vscode.commands.registerCommand(CMD_REPORT, reportProblem),
     vscode.window.onDidChangeWindowState((s) => {
       // catch up right away when the window comes back after skipped polls
       if (s.focused && waitBefore(intervalMs()) <= 0) void poll().then(schedule);

@@ -365,6 +365,7 @@ test("the menu says Claude is rate limiting and that it retries by itself, betwe
       "$(link-external) Open Usage in Browser",
       "$(key) Open Credentials File",
       "$(gear) Settings",
+      "$(report) Report a Problem",
     ],
   );
   assert.equal(entries[2].detail, "Claude is rate limiting requests. The extension will retry automatically.");
@@ -409,13 +410,14 @@ test("the menu lists both windows with bars and reset times, when they were chec
       "$(link-external) Open Usage in Browser",
       "$(key) Open Credentials File",
       "$(gear) Settings",
+      "$(report) Report a Problem",
     ],
   );
   assert.equal(entries[0].description, `▰▰▰▰▱▱▱▱▱▱ 42%   ⏱ 2h 13m · ${SESSION_AT}`);
   assert.equal(entries[1].description, `▰▰▱▱▱▱▱▱▱▱ 18%   ⏱ 4d 2h · ${WEEK_AT}`);
   assert.equal(entries[2].description, "14:32");
   assert.equal(entries[3].separator, true);
-  assert.deepEqual(entries.filter((e) => e.action).map((e) => e.action), ["refresh", "showCharts", "openUsage", "openCredentials", "openSettings"]);
+  assert.deepEqual(entries.filter((e) => e.action).map((e) => e.action), ["refresh", "showCharts", "openUsage", "openCredentials", "openSettings", "reportProblem"]);
   assert.equal(entries[0].action, undefined, "usage lines are informational");
   assert.equal(entries[2].action, undefined, "so is the last-checked line");
 });
@@ -442,7 +444,7 @@ test("the menu explains a state that needs it, as plain text, between the usage 
   assert.equal(error.label, "$(error) Error");
   assert.equal(error.detail, "Usage fetch failed: HTTP 500", "the message as it is, not escaped for Markdown");
 
-  assert.equal(labels({ status: "ok", snapshot: SNAPSHOT }).length, 9, "an ok state needs no explanation");
+  assert.equal(labels({ status: "ok", snapshot: SNAPSHOT }).length, 10, "an ok state needs no explanation");
 });
 
 test("the hover and the menu say the same thing about a state, as Markdown in one and plain text in the other", () => {

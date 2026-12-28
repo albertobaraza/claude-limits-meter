@@ -74,7 +74,7 @@ export interface MenuEntry {
   /** A second, longer line under the label. */
   detail?: string;
   /** Picking the entry runs this; entries without one are informational. */
-  action?: "refresh" | "showCharts" | "openUsage" | "openCredentials" | "openSettings";
+  action?: "refresh" | "showCharts" | "openUsage" | "openCredentials" | "openSettings" | "reportProblem";
   separator?: true;
 }
 
@@ -355,6 +355,7 @@ export function menuEntries(state: State, now = Date.now()): MenuEntry[] {
     { label: "$(link-external) Open Usage in Browser", action: "openUsage" },
     { label: "$(key) Open Credentials File", action: "openCredentials" },
     { label: "$(gear) Settings", action: "openSettings" },
+    { label: "$(report) Report a Problem", action: "reportProblem" },
   );
   return entries;
 }

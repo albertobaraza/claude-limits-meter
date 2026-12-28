@@ -88,6 +88,10 @@
       {
         "command": "claudeLimitsMeter.openSettings",
         "title": "Claude Limits Meter: Open Settings"
+      },
+      {
+        "command": "claudeLimitsMeter.reportProblem",
+        "title": "Claude Limits Meter: Report a Problem"
       }
     ],
     "viewsContainers": {

@@ -132,6 +132,9 @@ export interface UsageAnswer {
   seven_day?: UsageAnswerWindow;
 }
 
+/** Where a look for the login found it; `unsure` is none found where one may be all the same (see `TokenResult`). */
+export type LoginSeen = "keychain" | "file" | "none" | "unsure";
+
 export type TokenResult =
   | { kind: "ok"; token: string }
   /**
@@ -302,6 +305,7 @@ export class ClaudeClient {
   private keychainQuery: KeychainQuery = "account";
   /** The Keychain held no login last time (macOS with a file login, or none): one process asks again, not two. */
   private keychainAbsent = false;
+  private seen?: LoginSeen;
 
   constructor(private readonly opts: ClaudeOptions) {}
 
@@ -321,11 +325,21 @@ export class ClaudeClient {
       const keychain = await readKeychain(this.opts, this.keychainQuery, this.keychainAbsent);
       this.keychainAbsent = keychain.absent;
       if (keychain.found) this.keychainQuery = keychain.found;
-      if (keychain.creds) return { creds: keychain.creds, fileIsTheLogin: false };
+      if (keychain.creds) {
+        this.seen = "keychain";
+        return { creds: keychain.creds, fileIsTheLogin: false };
+      }
       keychainAbsent = keychain.absent;
     }
     const file = await readCredsFile(this.opts);
-    return file.creds ? { creds: file.creds, fileIsTheLogin: keychainAbsent } : { unsure: !keychainAbsent || !!file.unreadable };
+    const unsure = !keychainAbsent || !!file.unreadable;
+    this.seen = file.creds ? "file" : unsure ? "unsure" : "none";
+    return file.creds ? { creds: file.creds, fileIsTheLogin: keychainAbsent } : { unsure };
+  }
+
+  /** Where the login was found the last time it was read, for the problem report: a place, never the login. */
+  get loginSeen(): LoginSeen | undefined {
+    return this.seen;
   }
 
   /**

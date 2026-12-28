@@ -887,3 +887,20 @@ test("a credentials file that is there and cannot be read is not a login that is
   assert.deepEqual(await makeClient(dir, srv.base).client.getToken(), { kind: "none", unsure: true }, "a folder: read fails, and not with ENOENT");
   srv.close();
 });
+
+test("the client remembers where it found the login last, for the problem report: a place, never the login", async () => {
+  const srv = await mockServer();
+  const seen = async (credsPath, over) => {
+    const { client } = makeClient(credsPath, srv.base, over);
+    assert.equal(client.loginSeen, undefined, "nothing before the first look");
+    await client.getToken();
+    return client.loginSeen;
+  };
+  const missing = path.join(os.tmpdir(), "does-not-exist", "creds.json");
+  assert.equal(await seen(tmpCreds(FRESH)), "file");
+  assert.equal(await seen(missing), "none");
+  assert.equal(await seen(missing, { platform: "darwin", exec: async () => keychainJson(FRESH) }), "keychain");
+  assert.equal(await seen(tmpCreds(FRESH), { platform: "darwin", exec: async () => { throw notFound(); } }), "file");
+  assert.equal(await seen(missing, { platform: "darwin", exec: async () => { throw new Error("locked"); } }), "unsure");
+  srv.close();
+});
