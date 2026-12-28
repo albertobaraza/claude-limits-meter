@@ -28,9 +28,8 @@ which does hold the address, out of storage. Entries are deleted after 30 days, 
 
 One script, [`deploy.sh`](deploy.sh), does all of it with `my-gcp`, the owner's own tool for Cloud Run (a private
 repository, wanted as a checkout beside this one, or wherever `MY_GCP_PATH` says), signed in to `gcloud`.
-[`deploy.env`](deploy.env) says where and how: the project, the region, the budget. Two values are not in it, since they
-name accounts of the owner's: the billing account and the project of the shared budget guard, kept in `telemetry/.env`,
-which is never committed.
+[`deploy.env`](deploy.env) says where and how: the project, the region, the budget. What names the owner's own accounts is not in it: the billing account, the project of the shared budget guard and the
+organisation's folder, kept in `telemetry/.env`, which is never committed.
 
 The one thing no script makes is the billing account: this project has one of its own, made in the console, so that a
 guard that unlinks billing can only ever reach this project. Its id is what the first run is given:
@@ -47,10 +46,14 @@ It creates what is not there yet and leaves what is:
 - the budget, which is a limit: when the project has spent it, the guard unlinks its billing and the endpoint stops
   answering. The extension never waits for it and never tries again, so its users notice nothing;
 - the guard's right to read that budget, the first time (`my-gcp guard`), without which nothing is deployed;
-- the exclusion that keeps the request log out of storage;
+- the project's place in the folder of the organisation's public services, where there is one (`PROJECT_FOLDER_ID` in
+  `telemetry/.env`): an organisation that allows no grant to anyone outside it would otherwise answer 403 for the server;
+- the exclusion that keeps the request log out of storage. It takes a few minutes to hold, so a request made in the
+  minutes after the very first setup may still be kept;
 - the server, built from this folder: no instance while nobody calls and one at most.
 
-It ends by printing the address, which goes into `TELEMETRY_URL` in [`src/telemetry.ts`](../src/telemetry.ts): while it
+It ends by sending the server an event that is not one, to see that it is the server that refuses it, and by printing
+the address, which goes into `TELEMETRY_URL` in [`src/telemetry.ts`](../src/telemetry.ts): while it
 is empty the extension sends nothing.
 
 At this size it should stay inside the free allowances of Cloud Run, Cloud Build, Artifact Registry and Cloud Logging;

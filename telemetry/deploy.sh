@@ -54,5 +54,15 @@ fi
 "$MY_GCP" deploy
 
 URL="$(gcloud run services describe "$SERVICE_NAME" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')"
+# Deployed is not reachable: where the service could not be made public, Cloud Run itself answers 403 to everyone.
+# The server answers 400 to an event that is not one, and stores nothing of it.
+STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 \
+    --request POST --header 'content-type: application/json' --data '{}' "$URL/v1/event" || true)"
+if [ "$STATUS" != 400 ]; then
+    echo "  [!!]  $URL/v1/event answered $STATUS to a test request, not the server's 400: it is not reachable yet." >&2
+    echo "        403 means the service is not public: see PROJECT_FOLDER_ID in deploy.env, then run this again." >&2
+    exit 1
+fi
+echo "  [ok]  The endpoint answers"
 echo "  The address for TELEMETRY_URL in src/telemetry.ts:"
 echo "    $URL/v1/event"

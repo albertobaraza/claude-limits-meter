@@ -20,6 +20,18 @@ if ! guard_reads_account; then
 fi
 ok "The budget guard can read the budgets of ${ACCOUNT}"
 
+# An organisation may allow no grant to anyone outside it, and a service anyone can call is a grant to allUsers: the
+# folder its public services live in is what lifts that one rule. my-gcp makes a project at the organisation's root,
+# where the deploy would end with "Setting IAM policy failed" and the endpoint would answer 403 to everyone.
+if [ -n "${PROJECT_FOLDER_ID:-}" ]; then
+  if [ "$(gcloud projects describe "$PROJECT_ID" --format='value(parent.id)')" = "$PROJECT_FOLDER_ID" ]; then
+    ok "The project is in folder ${PROJECT_FOLDER_ID}"
+  else
+    gcloud beta projects move "$PROJECT_ID" --folder "$PROJECT_FOLDER_ID" --quiet >/dev/null
+    ok "The project moved to folder ${PROJECT_FOLDER_ID}"
+  fi
+fi
+
 # Cloud Run logs every request with the caller's address. The events are the server's own lines; the request log is
 # kept out of storage so that no address is ever stored.
 EXCLUSION="telemetry-requests"
