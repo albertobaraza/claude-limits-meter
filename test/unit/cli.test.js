@@ -70,15 +70,29 @@ test("--json prints the reading with its age and a status", async () => {
   assert.deepEqual(t.err, [], "with --json everything is in the one line");
 });
 
-test("a window with no reset time, or one already past, is printed without a guess", () => {
+test("a window with no reset time is printed without one, and one that has reset since the reading without a number", () => {
   const usage = {
     v: 1,
     checkedAt: new Date(NOW - 5_000).toISOString(),
     fiveHour: { percent: 0, resetsAt: null },
     sevenDay: { percent: 99.9, resetsAt: "2025-12-31T00:00:00Z" },
   };
-  assert.equal(readingText(usage, NOW), "5h 0% · 7d 99% (resets now) · checked 5s ago");
-  assert.equal(readingText({ ...usage, fiveHour: { percent: 1, resetsAt: "soon" } }, NOW), "5h 1% · 7d 99% (resets now) · checked 5s ago");
+  assert.equal(readingText(usage, NOW), "5h 0% · 7d – (has reset) · checked 5s ago");
+  assert.equal(readingText({ ...usage, fiveHour: { percent: 1, resetsAt: "soon" } }, NOW), "5h 1% · 7d – (has reset) · checked 5s ago");
+});
+
+test("a window that has reset since the reading reaches no limit: its number is about a window that is over", async () => {
+  // Taken three hours ago at 95%, in a session that reset an hour ago.
+  const old = { ...reading(95, 20, 3 * 3600), fiveHourReset: new Date(NOW - 3600_000).toISOString() };
+  const t = await setup({ snapshot: old });
+  assert.equal(await t.go("--max-5h", "90", "--max-7d", "95"), EXIT.room);
+  assert.deepEqual(t.err, []);
+  assert.match(t.out[0], /^5h – \(has reset\) · 7d 20% \(resets in /);
+
+  // The week has not reset, and still counts.
+  const week = await setup({ snapshot: { ...old, sevenDay: 96 } });
+  assert.equal(await week.go("--max-5h", "90", "--max-7d", "95"), EXIT.limit);
+  assert.deepEqual(week.err, ["claude-limits: the 7-day week is at 96%, and the limit asked for is 95%"]);
 });
 
 // ── the limits ──
@@ -252,7 +266,10 @@ test("run as a program, it reads this machine's folder and answers with its exit
   assert.equal(off.status, EXIT.unknown);
   assert.match(off.stderr, /Switch on claudeLimitsMeter\.commandLine/);
 
-  await new UsageExport(dir).publish({ status: "ok", snapshot: { ...reading(91, 3), checkedAt: Date.now() - 1_000 } });
+  // The program runs by the real clock, so the windows of its reading end after today, not in the tests' own January.
+  const ahead = (hours) => new Date(Date.now() + hours * 3600_000).toISOString();
+  const live = { ...reading(91, 3), fiveHourReset: ahead(2), sevenDayReset: ahead(72), checkedAt: Date.now() - 1_000 };
+  await new UsageExport(dir).publish({ status: "ok", snapshot: live });
   const full = program(root, "--max-5h", "90");
   assert.equal(full.status, EXIT.limit);
   assert.match(full.stdout, /^5h 91% /);
@@ -267,6 +284,6 @@ test("the command and the folder's code load nothing that could read a login or 
     [...fs.readFileSync(path.join(__dirname, "..", "..", "out", file), "utf8").matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]).sort();
   assert.deepEqual(requires("cli.js"), ["./export", "./format"]);
   assert.deepEqual(requires("format.js"), []);
-  assert.deepEqual(requires("export.js"), ["./util", "node:fs/promises", "node:os", "node:path"]);
-  assert.deepEqual(requires("util.js"), ["node:crypto", "node:fs/promises"]);
+  assert.deepEqual(requires("export.js"), ["./util", "node:fs/promises", "node:path"]);
+  assert.deepEqual(requires("util.js"), ["node:crypto", "node:fs/promises", "node:os", "node:path"]);
 });

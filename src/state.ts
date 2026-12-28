@@ -52,8 +52,8 @@ export const DEFAULT_BACKOFF_MS = 2 * 60_000;
 export const MAX_BACKOFF_MS = 30 * 60_000;
 
 /** One check a minute at most: Claude's usage endpoint answers 429 to anything faster for long. */
-export const MIN_POLL_SECONDS = 60;
-export const DEFAULT_POLL_SECONDS = 60;
+const MIN_POLL_SECONDS = 60;
+const DEFAULT_POLL_SECONDS = 60;
 /** A day: far above any useful interval, and far below the longest delay a timer can hold. */
 export const MAX_POLL_SECONDS = 24 * 60 * 60;
 /** `setTimeout` runs a delay above this (2^31-1 ms, about 24.8 days) after 1 ms instead. */
@@ -91,6 +91,15 @@ export function userSetting<T>(
     value: info?.globalValue ?? info?.defaultValue ?? fallback,
     ignoredWorkspaceValue: info?.workspaceValue !== undefined || info?.workspaceFolderValue !== undefined,
   };
+}
+
+/**
+ * Whether the timer checks at this tick. A window nobody is looking at does not, unless the user asked for it
+ * (`checkWhenUnfocused`): the bar then keeps up while VS Code is in the background, at the price of its requests. Only a
+ * real `true` switches it on (a hand-edited string "false" does not).
+ */
+export function timerChecks(focused: boolean, whenUnfocused: unknown): boolean {
+  return focused || whenUnfocused === true;
 }
 
 /** The time (epoch ms) before which no request may be sent, or 0 when we are not rate limited. */
@@ -303,8 +312,13 @@ export async function check(
   };
   try {
     const result = await client.getToken();
-    // The reading belonged to a login that is gone (a logout, or an account that is about to be replaced): not shown any more.
-    if (result.kind === "none") return { status: "noCreds" };
+    // The reading belonged to a login that is gone (a logout, or an account that is about to be replaced): not shown any
+    // more, and not kept: what the windows share (the reading, the charts' history) goes with it, as the usage file does.
+    // Unless the answer is not sure (see `TokenResult`): a Keychain that is locked for a moment must not cost the history.
+    if (result.kind === "none") {
+      if (!result.unsure) await sharing?.store.clear();
+      return { status: "noCreds" };
+    }
     if (result.kind === "expired") return tagged({ status: "expired", snapshot });
 
     login = loginId(result.token);

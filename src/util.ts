@@ -3,9 +3,23 @@
 
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 
 export const isNumber = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 export const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/**
+ * The home folder. A user with no passwd entry (a container run under an arbitrary uid) and no `HOME` has none, and Node
+ * throws; the root then stands in, where no login is found, instead of the extension failing to start.
+ */
+export function homeDir(): string {
+  try {
+    return os.homedir();
+  } catch {
+    return path.parse(process.cwd()).root;
+  }
+}
 
 /** A temporary name beside `file` that nobody can guess, so nobody can plant a file or a link there before it is created. */
 export function tmpName(file: string): string {

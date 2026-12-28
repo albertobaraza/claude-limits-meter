@@ -2,10 +2,9 @@
 
 ## What this extension handles
 
-It reads your Claude Code login (`~/.claude/.credentials.json`, or the macOS Keychain item `Claude Code-credentials`)
-and sends the **access token only to `api.anthropic.com`** to read your usage. If you turn on
-`claudeLimitsMeter.refreshExpiredToken` it also contacts `console.anthropic.com` and rewrites the credentials file.
-It has no runtime dependencies and no telemetry. The README's "Privacy and security" section is the authoritative list.
+Your Claude Code login: it reads it, and sends the access token only to Anthropic. Its anonymous diagnostics go to an
+endpoint of its own and carry nothing of the login. The README's
+["Privacy and security"](README.md#privacy-and-security) is the authoritative list of what goes where and what is kept.
 
 ## Reporting a vulnerability
 
@@ -17,12 +16,15 @@ fixed version is available.
 
 ## In scope
 
-- Anything that leaks, logs or sends a token somewhere other than the hosts above.
+- Anything that leaks, logs or sends a token somewhere other than the hosts the README names.
 - Writing to a credentials file or the Keychain when `refreshExpiredToken` is off, or corrupting the file when it is on.
-- Markdown or command injection through the status-bar tooltip.
+- Markdown, HTML or command injection through the status-bar tooltip, the menu or the charts' page.
 - With `claudeLimitsMeter.commandLine` on: a token or a fingerprint of one in the folder other programs read, the
   `claude-limits` command reading a login or using the network, or a way to make the extension ask Claude more often
   than once a minute through it.
+- A diagnostics event that carries a token, a usage number, a path or anything that identifies a person, a machine or
+  an installation; one sent with `claudeLimitsMeter.telemetry` off, with VS Code's own telemetry below `all`, or before
+  the notice; or a way to make the endpoint in `telemetry/` store anything but such an event.
 - A packaged `.vsix` that contains more than the extension (secrets, sources, tooling).
 
 ## Out of scope

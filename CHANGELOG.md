@@ -4,6 +4,22 @@ All notable changes to this extension are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-29
+
+### Added
+
+- **Anonymous diagnostics, which you can switch off.** At most once a day, and once more for each new kind of failure, the extension now tells its own endpoint which system it runs on (Linux, macOS or Windows, its architecture, the kind of remote), the versions of VS Code and of the extension, where your Claude Code login was found, whether reading your usage worked, and which settings are on. It is how we learn that it works on the systems we cannot try ourselves. It never sends a token, a usage number, a path, a name or anything that identifies you, your machine or your installation, and the endpoint keeps no address. A notice tells you once, and nothing is sent until ten minutes after it. To switch it off, turn off **`claudeLimitsMeter.telemetry`**; nothing is sent either unless VS Code's own `telemetry.telemetryLevel` is `all`. Each event sent is written in the *Claude Limits Meter* Output channel, and *Privacy and security* in the README has the full list.
+- **Claude Limits Meter: Report a Problem**, also in the click menu, writes what we need to help you: your system, the versions of VS Code and of the extension, where your Claude Code login was found, the state the extension is in, your settings and its last log lines. It holds no token and no usage numbers, and your home folder is written `~`. The report is shown and copied to the clipboard, with a button that opens a new issue on GitHub to paste it into: nothing is sent unless you send it.
+- **`claudeLimitsMeter.checkWhenUnfocused`**: keep checking while the VS Code window is not focused, at the same interval. For when you use Claude Code in a terminal outside VS Code and want the status bar to keep up. It is off by default, since it asks Claude as often in the background as in the foreground.
+
+### Fixed
+
+- The status bar no longer keeps the old percentage of a session or a week that has reset since the last reading. In a window nobody had focused for a while it could stand there for hours, in yellow if it was high; it now shows `–` until the next check.
+- `claude-limits` no longer answers "limit reached" from an old reading of a session or a week that has reset since: that window prints as `– (has reset)` and reaches no limit, so a script or a Claude Code hook is not stopped by a limit that is over.
+- After you sign out of Claude Code, the last reading and the charts' history are removed from the file the VS Code windows share, instead of staying on disk.
+- The extension starts for a user with no home folder (a container run under an arbitrary user id) instead of failing.
+- **Claude Limits Meter: Open Credentials File** on a Mac with no credentials file says that Claude Code keeps its login in the Keychain there, instead of telling you to sign in.
+
 ## [0.13.1] - 2026-12-18
 
 ### Changed

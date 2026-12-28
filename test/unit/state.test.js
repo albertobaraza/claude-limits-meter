@@ -9,6 +9,7 @@ const {
   checkAllowedAt,
   CHECK_GAP_MS,
   firstCheckDelayMs,
+  timerChecks,
   DEFAULT_BACKOFF_MS,
   MAX_BACKOFF_MS,
   pollIntervalMs,
@@ -709,4 +710,26 @@ test("a window that only follows notices that its login was renewed, and follows
   assert.equal(await follow(peeking(undefined), HERE, store), undefined);
   assert.equal(await follow(peeking("a-third"), HERE, store), undefined);
   assert.equal(await follow(peeking("renewed"), { status: "loading" }, store), undefined);
+});
+
+test("a login that is gone takes what the windows shared with it: the reading and the charts' history are not kept", async () => {
+  const store = memoryStore({ [LOGIN]: { snapshot: READING, history: { fiveHour: { resetsAt: NOW + 1, runs: [{ from: NOW, to: NOW, pct: 1, gap: false }] } } } });
+  assert.deepEqual(await asked(counting({ token: { kind: "none" } }), OLD, store), { status: "noCreds" });
+  assert.deepEqual(store.records, {});
+});
+
+test("a Keychain that did not answer is no proof the login is gone: nothing shared is thrown away", async () => {
+  const store = memoryStore({ [LOGIN]: { snapshot: READING } });
+  const before = structuredClone(store.records);
+  assert.deepEqual(await asked(counting({ token: { kind: "none", unsure: true } }), OLD, store), { status: "noCreds" });
+  assert.deepEqual(store.records, before);
+});
+
+test("the timer checks in a focused window, and in one that is not only when the setting is a real true", () => {
+  assert.equal(timerChecks(true, false), true);
+  assert.equal(timerChecks(true, undefined), true);
+  assert.equal(timerChecks(false, false), false);
+  assert.equal(timerChecks(false, undefined), false);
+  assert.equal(timerChecks(false, "true"), false, "a hand-edited string is not the switch");
+  assert.equal(timerChecks(false, true), true);
 });

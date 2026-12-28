@@ -4,9 +4,9 @@
 # version after "Code": https://github.com/coder/code-server/releases
 
 # The .vsix, built the way `npm run package` builds the one that is released.
-FROM node:22-bookworm-slim AS package
+FROM node:24-bookworm-slim AS package
 WORKDIR /app
-COPY package.json package-lock.json tsconfig.json .vscodeignore ./
+COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci --ignore-scripts
 COPY src src
 COPY docs docs

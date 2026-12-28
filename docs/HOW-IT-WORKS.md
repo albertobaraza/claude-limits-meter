@@ -1,14 +1,13 @@
 # How it works
 
-The details behind the [README](../README.md), for anyone who wants to know exactly when the extension asks Claude, what it
-does about a rate limit, and what it keeps on disk. To work on the code, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+The details behind the [README](../README.md): exactly when the extension asks Claude, what it does about a rate limit,
+and what it keeps on disk. To work on the code, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## The status bar item
 
 - Whatever the state, the item keeps the layout your settings ask for, with the state's mark in front of the numbers:
   with `showWeekly` and `showResetTime` on, an expired token reads `🔑 ⌚ 42% (2h 13m) · 📅 18% (4d 2h)`.
-- The numbers are the last reading, which the hover dates (*Last checked*). A `–` stands for one there is none of yet,
-  or for a window that has reset since that reading was taken.
+- A `–` also stands for a window that has reset since the last reading was taken.
 - *Refresh Now* puts a spinning icon in front of the same text until its check is done, and `✦ …` means the first check
   is running.
 - With `resetTimeFormat` set to *Reset time*, the status bar shows the time a window resets at, with the weekday when it
@@ -16,24 +15,27 @@ does about a rate limit, and what it keeps on disk. To work on the code, see [CO
 
 ## Checks
 
-- The extension reads your Claude Code login and asks Anthropic's usage endpoint (`/api/oauth/usage`, undocumented, so it
-  may change without notice) for the 5-hour session and the 7-day week.
-- It checks every `claudeLimitsMeter.pollIntervalSeconds` (60 by default; 60 to 86400, a value outside that is clamped and
-  anything that is not a number means 60). A window that is not focused does not check, and checks at once when it is
-  focused again if its last check is older than the interval.
-- The login is re-read on every check, so a token that Claude Code renewed meanwhile is picked up with no action here.
+- The extension reads your Claude Code login and asks Anthropic's usage endpoint (`/api/oauth/usage`) for the 5-hour
+  session and the 7-day week.
+- It checks every `claudeLimitsMeter.pollIntervalSeconds`: a value outside 60 to 86400 is clamped, and anything that is
+  not a number means 60.
+- A window that is not focused does not check on its timer. It checks once when it starts, when a program asks through
+  the [command line](#from-the-command-line), and at once when it is focused again if its last check is older than the
+  interval.
+- `claudeLimitsMeter.checkWhenUnfocused` keeps the timer going in a window that is not focused, at the same interval:
+  for when Claude Code runs in a terminal outside VS Code. It is off by default, since it asks Claude all day for a
+  status bar nobody may be looking at.
 
 ## Rate limits
 
-The usage endpoint answers `429` when it is asked too often, for example by clicking *Refresh Now* several times in a row.
-The extension is careful not to make that worse:
+The usage endpoint answers `429` when it is asked too often, and the extension is careful not to make that worse:
 
-- *Refresh Now* asks the API at most once every 10 seconds; in between it just shows what it already has.
+- *Refresh Now* asks the API at most once every 10 seconds; in between it shows what it already has.
 - After a `429` the item shows a clock icon with the last reading, and the extension retries by itself. It waits for
   the time Claude asks for (`Retry-After`), or 2 minutes when Claude gives none, doubling on every further `429` up to
-  30 minutes. *Refresh Now* does not ask again before that, and the normal checks resume by themselves.
-- Claude's usage endpoint sends `Retry-After: 0` with its `429`s, which is not a wait. A `Retry-After` of under 5 seconds
-  counts as no hint, so the 2 minutes (and the doubling) apply.
+  30 minutes. *Refresh Now* does not ask again before that.
+- The endpoint sends `Retry-After: 0` with its `429`s, which is not a wait: a `Retry-After` of under 5 seconds counts
+  as no hint.
 
 ## Several VS Code windows
 
@@ -47,12 +49,20 @@ about as often as one and all show the same numbers:
   included. Following the others sends no request.
 - *Refresh Now* still asks for a fresh reading unless another window took one in the last 10 seconds.
 
-The file holds the last reading (with what it said about the week beyond its total: the limits models have of their own
-and the week's usage by product, for *This week in detail* under the charts), the readings of the current 5-hour and 7-day windows (for *Show Usage Charts*: a new
-point only when the percentage changes or after a gap, and a window's points are dropped when Claude reports a new
-window, so it never grows past one window's worth), the time a `429` says to wait until, and a one-way fingerprint of the login (a truncated
-SHA-256 of the access token, so a reading is never shown for another account). It holds **no token**, it is readable by you
-only (mode 600), and if it cannot be read or written the extension works as if there were no other windows.
+The file holds:
+
+- the last reading, with what it said about the week beyond its total (the limits models have of their own and the
+  week's usage by product, for *This week in detail*);
+- the readings of the current 5-hour and 7-day windows, for the charts: a new point only when the percentage changes or
+  after a gap, dropped when Claude reports a new window, so it never grows past one window's worth;
+- the time a `429` says to wait until;
+- a one-way fingerprint of the login (a truncated SHA-256 of the access token), so a reading is never shown for another
+  account.
+
+It holds **no token**, it is readable by you only (mode 600), and if it cannot be read or written the extension works as
+if there were no other windows. When there is no login any more (you signed out of Claude Code), the next check removes
+it. Only when that is sure: not when the macOS Keychain could not be asked, or the credentials file is there and could
+not be read.
 
 Claude Code renews its token every few hours, and the fingerprint changes with it. The charts carry on across that: a
 window's points are kept when the first reading under the new token is plainly of the same window (it resets at the same
@@ -60,44 +70,74 @@ time, and no less of it is used). Anything else, such as another account, starts
 
 ## From the command line
 
-With `claudeLimitsMeter.commandLine` on, the extension also serves other programs on the machine: a script, or a coding
-agent that wants to know whether there is room before it starts. It is **off by default**, and only your User settings
-can switch it on: a workspace's `.vscode/settings.json` is ignored for it.
+With `claudeLimitsMeter.commandLine` on, the extension also serves other programs on the machine (the
+[README](../README.md#from-scripts-and-coding-agents) has the command, its options and the folder's path):
 
-- The folder is where each system keeps a program's state (the [README](../README.md#from-scripts-and-coding-agents) lists
-  the paths), not VS Code's storage folder, whose path depends on which VS Code it is. It is made readable by you only,
-  and the extension writes nothing into a folder that is a link to somewhere else or that belongs to another account.
+- The folder is where each system keeps a program's state, not VS Code's storage folder, whose path depends on which
+  VS Code it is. It is made readable by you only, and the extension writes nothing into a folder that is a link to
+  somewhere else or that belongs to another account.
 - `usage.json` holds the reading the status bar has: `checkedAt`, and `percent` and `resetsAt` for `fiveHour` and
   `sevenDay`. Every check writes it. It has no token and, unlike the file the windows share, no fingerprint of the login.
   When there is no login at all the file is removed, so a program never acts on a reading taken for a login that is gone.
 - `claude-limits.cjs` is a launcher the extension writes each time it starts. It runs the command inside the installed
-  extension, whose own path changes with every version.
-- A program asks for a fresh reading by leaving a file named `refresh-request` in the folder, which is what
-  `claude-limits --fresh` does. Every window watches the folder, one of them takes the request (the one that creates
-  `refresh-request.taken`, which only one can, decides which; it removes the request, then the claim), and that one checks,
-  **focused or not**. The answer is the usage file changing.
-- A request is answered a minute after the last check at the earliest, and never during a wait after a `429`. Too early,
-  it is taken and not answered: the program sees no new reading and exits with 2. So a program cannot make the extension
-  ask Claude more often than the status bar's own checks do.
-- The command reads the folder and nothing else: no login, no network. If VS Code is not running nobody answers, and the
-  command takes its request back after `--wait` seconds so that it is not answered hours later.
-- The command needs [Node.js](https://nodejs.org) on your `PATH`. On Linux and macOS the launcher is executable, so it
-  also runs without the `node` in front.
-- With no option it prints the last reading, whatever its age. Use `--fresh` when the answer matters: VS Code does not
-  check while it is not focused, which is exactly when an agent is working by itself.
-- Uninstalling the extension while the setting is on leaves the folder behind: delete it by hand.
+  extension, whose own path changes with every version. On Linux and macOS it is executable, so it also runs without
+  the `node` in front.
+- With no option the command prints the last reading, whatever its age. Use `--fresh` when the answer matters: unless
+  `checkWhenUnfocused` is on, VS Code does not check while it is not focused, which is exactly when an agent is working
+  by itself.
+- A window that has reset since the reading was taken has no number any more: it prints as `– (has reset)`, and
+  `--max-5h` and `--max-7d` do not count it, so an old reading of a window that is over never says "limit reached".
+- `--fresh` asks for a new reading by leaving a file named `refresh-request` in the folder. Every window watches the
+  folder and exactly one takes the request (the one that creates `refresh-request.taken`, which only one can), and that
+  one checks, **focused or not**. The answer is the usage file changing.
+- A request is answered a minute after the last check at the earliest, and never during a wait after a `429`, so a
+  program cannot make the extension ask Claude more often than the status bar's own checks do. Too early, the request
+  stays for a window that may answer it; if none does within `--wait` seconds, the command takes it back, so that it is
+  not answered hours later, and exits with 2. The same happens when VS Code is not running.
 - Each VS Code window that has the setting on leaves an empty file named after its process id in `holders/`. Switching
-  the setting off removes the three files, and the folder if nothing else is in it, unless one of those processes is
-  still running: a window of another profile, with settings of its own, that still has the setting on. A file left by a
-  window that is gone counts for nothing. A window that has the setting on puts the folder back at its next check if it
-  was removed anyway.
+  the setting off removes the folder unless one of those processes is still running: a window of another profile, with
+  settings of its own, that still has the setting on. A window that has it on puts the folder back at its next check if
+  it was removed anyway.
+- Uninstalling the extension while the setting is on leaves the folder behind: delete it by hand.
+
+### A Claude Code hook
+
+A [hook](https://code.claude.com/docs/en/hooks) in `~/.claude/settings.json` runs before every tool call. Past the limit,
+the call is refused (exit code 2), and Claude reads why:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "out=$(node \"$HOME/.local/state/claude-limits-meter/claude-limits.cjs\" --fresh 120 --wait 5 --max-5h 85 --max-7d 95 2>&1); [ $? -eq 1 ] || exit 0; echo \"$out\" >&2; echo 'Claude usage limit reached: stop here and tell the user.' >&2; exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+```text
+5h 91% (resets in 1h 59m) · 7d 18% (resets in 3d 23h) · checked 0s ago
+claude-limits: the 5-hour session is at 91%, and the limit asked for is 85%
+Claude usage limit reached: stop here and tell the user.
+```
+
+- It blocks only when a limit is reached. If it cannot tell (VS Code is closed, or no fresh reading comes in within 5
+  seconds), it lets the call through, so a closed VS Code never stalls your work.
+- Change the path for your system: `$HOME/Library/Application Support/claude-limits-meter/claude-limits.cjs` on macOS,
+  `$LOCALAPPDATA/claude-limits-meter/claude-limits.cjs` on Windows (hooks run in Git Bash there).
 
 ## When the token expires
 
-Claude Code's access token lasts a few hours and Claude Code renews it whenever it is used, so normally there is nothing to
-do. If you have not used Claude Code for a while the item shows a key (`🔑`) until you do.
-
-`claudeLimitsMeter.refreshExpiredToken` makes the extension renew an expired token itself. It is **off by default**:
+`claudeLimitsMeter.refreshExpiredToken` makes the extension renew an expired token itself, instead of waiting for Claude
+Code to do it. It is **off by default**:
 
 - Refresh tokens rotate. If the renewed login cannot be written back, Claude Code may ask you to sign in again: the
   extension retries, keeps the new token in memory, and warns you. If Claude Code or another window saved a login while the
@@ -106,12 +146,29 @@ do. If you have not used Claude Code for a while the item shows a key (`🔑`) u
 - It uses Claude Code's own OAuth client id, detected from the installed Claude Code extension (or set with
   `claudeLimitsMeter.clientId`).
 - It never writes to the macOS Keychain, so it has no effect on a login stored there.
-- Only your User settings can switch it on: a workspace's `.vscode/settings.json` is ignored for it, so a repository cannot
-  enable it.
 - When a renewal rewrites a credentials file that other users could read, the file is made readable by you only (mode 600).
 
-## Where it connects
+## Anonymous diagnostics
 
-Only `api.anthropic.com` (the usage) and, with renewal on, `console.anthropic.com`. There is no telemetry. No setting or
-environment variable of the installed extension changes where a token is sent: only a VS Code test host can point the
-extension at a fake API, and only one on the same machine.
+The extension tells its own endpoint, once a day, which system it runs on and whether reading your usage worked. Nobody
+here can try it on every system, and this is how a release that breaks on one of them is noticed. The README's
+[Privacy and security](../README.md#privacy-and-security) lists what is sent; this is how.
+
+- **When.** After a check, if the day (UTC) has had no event yet from this machine, a `daily` event goes; after it, anything
+  but a good reading that the day's events have not told yet (no login, an expired token, a pause Claude asked for, an
+  error of a new kind) goes as a `problem` event, four a day at most. An event the endpoint did not take is not sent again.
+- **What.** One small JSON object, every field one of a fixed list of values:
+
+  ```json
+  {"v":1,"event":"daily","extension":"0.14.0","vscode":"1.125.0","platform":"darwin","arch":"arm64","remote":"none","login":"keychain","status":"ok","settings":{"showWeekly":true,"showResetTime":false,"clockTime":false,"checkWhenUnfocused":false,"refreshExpiredToken":false,"commandLine":false,"customInterval":false}}
+  ```
+
+  There is nothing in it to tell one machine from another, so two events cannot be linked to each other or to you.
+- **Before the first one.** A notice says what is sent, once, with **Turn Off** and **Details**. Nothing is sent until
+  ten minutes after it went up, so switching it off comes first for whoever wants to.
+- **Switching it off.** `claudeLimitsMeter.telemetry` in your User settings; a workspace cannot change it. It also
+  follows VS Code's own switch: nothing is sent unless `telemetry.telemetryLevel` is `all`.
+- **Seeing it.** Each event sent is written, whole, in the *Claude Limits Meter* Output channel.
+- **Where it goes.** A server of one file on Google Cloud Run, [in this repository](../telemetry/), which checks each
+  field against the same lists, keeps the event as one log line for 30 days, and keeps neither the caller's address nor
+  anything else about the request.

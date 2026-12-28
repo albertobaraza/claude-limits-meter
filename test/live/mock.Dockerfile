@@ -1,7 +1,7 @@
 # The mock Claude of the live environment (test/live/compose.yml): test/live/mock/server.js on the fake API of the
 # integration tests. It has no dependencies, so there is nothing to install: Node, openssl for the certificate, and the
 # two folders it runs from, at the paths they have in the repo.
-FROM node:22-bookworm-slim
+FROM node:24-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 

@@ -1,0 +1,4 @@
+# What `gcloud run deploy --source` uploads: the server and its Dockerfile, nothing else.
+*
+!server.js
+!Dockerfile

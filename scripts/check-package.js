@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks what `vsce package` would put in the .vsix: exactly the files the extension needs. Anything else (a source, a
+// Checks what `vsce package` would put in the .vsix (package.json's "files"): exactly the files the extension needs. Anything else (a source, a
 // test, a CI file, Claude's settings, a report, a secret, a dependency) fails the check, whether or not anybody thought of
 // it: a new file that should ship is added to SHIPPED here.
 //
@@ -47,5 +47,3 @@ if (require.main === module) {
   }
   console.log(`package contents ok (${files.length} files):\n  ${files.join("\n  ")}`);
 }
-
-module.exports = { check };

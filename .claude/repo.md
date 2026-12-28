@@ -1,13 +1,13 @@
 # This repo, for the skills
 
 The generic skills (`commit`, `changelog`, `pr`, `ci`, `merge`, `todo`, `auto`) are the same file in every repo, copied from
-[albertorga/claude](https://github.com/albertorga/claude): change them there, never here. What is this repo's own is below.
+the owner's template (`.claude/skills/template.json` holds their checksums): change them there, never here. What is this
+repo's own is below.
 
 ## Names
 
 - `<base>` is `main`.
-- `<board>` is `6`, `<board-owner>` is `albertorga`: the **Claude** board (https://github.com/orgs/albertorga/projects/6),
-  shared with other repos.
+- `<board>` is `6`, `<board-owner>` is `albertorga`: a board shared with other repos.
 - Issue types: labels (`bug`, `enhancement`): GitHub has types only in an organization, and this repo is a person's.
 - The repo is public, and anyone can open an issue.
 
@@ -41,8 +41,8 @@ pre-commit run --all-files
 docker run --rm -v "$PWD:/repo" <ci.yml's gitleaks image, tag and digest> git /repo --redact --no-banner
 ```
 
-When the branch changes `src/`, `test/`, `package.json`, `package-lock.json` or `.vscodeignore`, the real VS Code too (on
-macOS or Windows without `xvfb-run`; `npm run test:integration:docker` does the first and last in a clean container):
+When the branch changes `src/`, `test/`, `package.json` (its `files` is what the `.vsix` ships) or `package-lock.json`,
+the real VS Code too (on macOS or Windows without `xvfb-run`; `npm run test:integration:docker` does the first and last in a clean container):
 
 ```bash
 xvfb-run -a npm run test:integration

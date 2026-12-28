@@ -6,19 +6,7 @@ import * as fs from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isNumber, isObject, tmpName } from "./util";
-
-/**
- * The home folder. A user with no passwd entry (a container run under an arbitrary uid) and no `HOME` has none, and Node
- * throws; the root then stands in, where no login is found, instead of the extension failing to start.
- */
-function homeDir(): string {
-  try {
-    return os.homedir();
-  } catch {
-    return path.parse(process.cwd()).root;
-  }
-}
+import { homeDir, isNumber, isObject, tmpName } from "./util";
 
 /** The account name the Keychain is asked under, or "" when the system cannot name the user (see `homeDir`): not worth a crash. */
 function userName(): string {
@@ -93,6 +81,8 @@ export const TEST_ENV = {
   tokenUrl: "CLAUDE_LIMITS_METER_TEST_TOKEN_URL",
   /** Any non-empty value: never run `security`, so a test on macOS cannot read a real login. */
   noKeychain: "CLAUDE_LIMITS_METER_TEST_NO_KEYCHAIN",
+  /** Where a test host's telemetry goes (see telemetry.ts); without it a test host sends none. */
+  telemetryUrl: "CLAUDE_LIMITS_METER_TEST_TELEMETRY_URL",
 } as const;
 
 /**
@@ -127,26 +117,40 @@ export function testOverrides(env: NodeJS.ProcessEnv): Partial<Pick<ClaudeOption
   return out;
 }
 
+/** The address a test host's telemetry goes to, or "" for none. Loopback only, like the rest: it throws on any other. */
+export function testTelemetryUrl(env: NodeJS.ProcessEnv): string {
+  const url = env[TEST_ENV.telemetryUrl];
+  return url ? loopbackUrl(TEST_ENV.telemetryUrl, url) : "";
+}
+
 interface OAuthCreds {
   accessToken?: string;
   refreshToken?: string;
   expiresAt?: number; // epoch ms
 }
 
-export interface UsageWindow {
+export interface UsageAnswerWindow {
   utilization?: number;
   resets_at?: string | null;
 }
 
-export interface Usage {
-  five_hour?: UsageWindow;
-  seven_day?: UsageWindow;
+/** The usage endpoint's answer, as far as it is read here (breakdown.ts reads the rest). */
+export interface UsageAnswer {
+  five_hour?: UsageAnswerWindow;
+  seven_day?: UsageAnswerWindow;
 }
+
+/** Where a look for the login found it; `unsure` is none found where one may be all the same (see `TokenResult`). */
+export type LoginSeen = "keychain" | "file" | "none" | "unsure";
 
 export type TokenResult =
   | { kind: "ok"; token: string }
-  /** No Claude Code login found on this machine. */
-  | { kind: "none" }
+  /**
+   * No Claude Code login found on this machine. `unsure` when one may be there all the same: the macOS Keychain did not
+   * answer (locked, denied, timed out), or the credentials file is there and could not be read (held open, caught
+   * half-written). Nothing kept for the login is thrown away on such an answer.
+   */
+  | { kind: "none"; unsure?: true }
   /** A login exists but its access token has expired and we may not (or cannot) renew it. */
   | { kind: "expired" };
 
@@ -272,11 +276,25 @@ async function readKeychain(
   return { absent };
 }
 
-async function readCredsFile(opts: ClaudeOptions): Promise<OAuthCreds | undefined> {
+/**
+ * The login the file holds. `unreadable` when the file is there and could not be read as JSON (no permission, held open
+ * on Windows, caught half-written): that is not a file with no login in it, which only a missing file or one that parses
+ * without a login is.
+ */
+async function readCredsFile(opts: ClaudeOptions): Promise<{ creds?: OAuthCreds; unreadable?: true }> {
+  let text: string;
   try {
-    return parseCreds(await fs.readFile(opts.credsPath, "utf8"));
+    text = await fs.readFile(opts.credsPath, "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? {} : { unreadable: true };
+  }
+  const creds = parseCreds(text);
+  if (creds) return { creds };
+  try {
+    JSON.parse(text);
+    return {};
   } catch {
-    return undefined;
+    return { unreadable: true };
   }
 }
 
@@ -295,6 +313,7 @@ export class ClaudeClient {
   private keychainQuery: KeychainQuery = "account";
   /** The Keychain held no login last time (macOS with a file login, or none): one process asks again, not two. */
   private keychainAbsent = false;
+  private seen?: LoginSeen;
 
   constructor(private readonly opts: ClaudeOptions) {}
 
@@ -305,19 +324,30 @@ export class ClaudeClient {
   /**
    * macOS keeps Claude Code's login in the Keychain; everywhere else (and as a fallback) it is a file. `fileIsTheLogin` is
    * false for a file read only because the Keychain failed to answer: that file may be a stale copy of the login the
-   * Keychain still holds, and renewing it would rotate a refresh token Claude Code is relying on.
+   * Keychain still holds, and renewing it would rotate a refresh token Claude Code is relying on. With no login found,
+   * `unsure` says that one may be there all the same: the Keychain did not answer, or the file could not be read.
    */
-  private async load(): Promise<{ creds: OAuthCreds; fileIsTheLogin: boolean } | undefined> {
+  private async load(): Promise<{ creds: OAuthCreds; fileIsTheLogin: boolean } | { creds?: undefined; unsure: boolean }> {
     let keychainAbsent = true;
     if (this.opts.platform === "darwin") {
       const keychain = await readKeychain(this.opts, this.keychainQuery, this.keychainAbsent);
       this.keychainAbsent = keychain.absent;
       if (keychain.found) this.keychainQuery = keychain.found;
-      if (keychain.creds) return { creds: keychain.creds, fileIsTheLogin: false };
+      if (keychain.creds) {
+        this.seen = "keychain";
+        return { creds: keychain.creds, fileIsTheLogin: false };
+      }
       keychainAbsent = keychain.absent;
     }
-    const creds = await readCredsFile(this.opts);
-    return creds && { creds, fileIsTheLogin: keychainAbsent };
+    const file = await readCredsFile(this.opts);
+    const unsure = !keychainAbsent || !!file.unreadable;
+    this.seen = file.creds ? "file" : unsure ? "unsure" : "none";
+    return file.creds ? { creds: file.creds, fileIsTheLogin: keychainAbsent } : { unsure };
+  }
+
+  /** Where the login was found the last time it was read, for the problem report: a place, never the login. */
+  get loginSeen(): LoginSeen | undefined {
+    return this.seen;
   }
 
   /**
@@ -325,7 +355,7 @@ export class ClaudeClient {
    * request. For a window that is not checking, to tell that the login it shows was renewed (see `followShared` in state.ts).
    */
   async peekToken(): Promise<string | undefined> {
-    const creds = (await this.load())?.creds;
+    const { creds } = await this.load();
     return creds && this.isFresh(creds) ? creds.accessToken : undefined;
   }
 
@@ -340,8 +370,8 @@ export class ClaudeClient {
   async getToken(): Promise<TokenResult> {
     const loaded = await this.load();
     // A login that was logged out or replaced since the renewal we could not save is not the login we renewed.
-    if (this.unsaved && (!loaded || loaded.creds.refreshToken !== this.unsaved.base)) this.unsaved = undefined;
-    if (!loaded) return { kind: "none" };
+    if (this.unsaved && (!loaded.creds || loaded.creds.refreshToken !== this.unsaved.base)) this.unsaved = undefined;
+    if (!loaded.creds) return loaded.unsure ? { kind: "none", unsure: true } : { kind: "none" };
     /** The renewal we could not save, while it is still newer than what the login holds. */
     const unsaved = this.unsaved && (this.unsaved.creds.expiresAt ?? 0) > (loaded.creds.expiresAt ?? 0) ? this.unsaved : undefined;
     const creds = unsaved?.creds ?? loaded.creds;
@@ -365,7 +395,7 @@ export class ClaudeClient {
       this.refreshFailure = undefined;
       if ((await this.persist(next, base)) === "superseded") {
         // Another process saved a login while ours was being renewed. Theirs is on disk and is not ours to overwrite.
-        const latest = await readCredsFile(this.opts);
+        const latest = (await readCredsFile(this.opts)).creds;
         if (latest && this.isFresh(latest)) {
           this.unsaved = undefined;
           return { kind: "ok", token: latest.accessToken };
@@ -376,7 +406,7 @@ export class ClaudeClient {
     } catch (e) {
       // Refresh tokens rotate: Claude Code or another VS Code window may have just refreshed
       // and invalidated ours. If the file now holds a fresh token, use it.
-      const latest = await readCredsFile(this.opts);
+      const latest = (await readCredsFile(this.opts)).creds;
       if (latest && this.isFresh(latest)) return { kind: "ok", token: latest.accessToken };
       // The server answered no (a network failure is worth retrying at once: nothing was received).
       if (e instanceof HttpError) this.refreshFailure = { until: this.opts.now() + REFRESH_RETRY_MS, error: e, token: creds.refreshToken };
@@ -429,7 +459,7 @@ export class ClaudeClient {
     return "saved"; // nothing was overwritten; the login is kept in memory
   }
 
-  async fetchUsage(token: string): Promise<Usage> {
+  async fetchUsage(token: string): Promise<UsageAnswer> {
     const res = await fetch(this.opts.usageUrl, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -445,7 +475,7 @@ export class ClaudeClient {
     const data = await readJson(res, what);
     // `{}` is not a reading of 0%: an answer with neither window in it is not the usage answer.
     if (!isObject(data) || (!("five_hour" in data) && !("seven_day" in data))) throw new BadResponseError(what);
-    return data as Usage;
+    return data as UsageAnswer;
   }
 }
 

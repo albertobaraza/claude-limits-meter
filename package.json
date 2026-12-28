@@ -2,7 +2,7 @@
   "name": "claude-limits-meter",
   "displayName": "Claude Limits Meter",
   "description": "Unofficial. Your Claude Code 5-hour session and 7-day weekly usage in the status bar. Works on Linux, macOS, Windows, WSL and remote hosts.",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "publisher": "albertobaraza",
   "icon": "images/icon.png",
   "galleryBanner": {
@@ -51,6 +51,14 @@
     }
   },
   "main": "./out/extension.js",
+  "files": [
+    "out/*.js",
+    "images/icon.png",
+    "images/charts.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "contributes": {
     "commands": [
       {
@@ -80,6 +88,10 @@
       {
         "command": "claudeLimitsMeter.openSettings",
         "title": "Claude Limits Meter: Open Settings"
+      },
+      {
+        "command": "claudeLimitsMeter.reportProblem",
+        "title": "Claude Limits Meter: Report a Problem"
       }
     ],
     "viewsContainers": {
@@ -144,7 +156,13 @@
             "minimum": 60,
             "maximum": 86400,
             "order": 4,
-            "description": "Seconds between usage checks. Checks pause while the window is not focused."
+            "markdownDescription": "Seconds between usage checks. Checks pause while the window is not focused, unless `#claudeLimitsMeter.checkWhenUnfocused#` is on."
+          },
+          "claudeLimitsMeter.checkWhenUnfocused": {
+            "type": "boolean",
+            "default": false,
+            "order": 5,
+            "markdownDescription": "Keep checking while the VS Code window is not focused, at the same interval. For when you use Claude Code in a terminal outside VS Code and want the status bar to keep up. It asks Claude as often in the background as in the foreground."
           }
         }
       },
@@ -176,6 +194,21 @@
             "markdownDescription": "Let scripts and coding agents on this computer check your usage with the `claude-limits` command. Any program running as you can then read the last reading and ask for a new one, at most once a minute. The command never reads your Claude login. Turning this off deletes its folder. [How to use it](https://github.com/albertobaraza/claude-limits-meter#from-scripts-and-coding-agents)\n\nUser settings only."
           }
         }
+      },
+      {
+        "title": "Telemetry",
+        "order": 4,
+        "properties": {
+          "claudeLimitsMeter.telemetry": {
+            "type": "boolean",
+            "default": true,
+            "tags": [
+              "telemetry",
+              "usesOnlineServices"
+            ],
+            "markdownDescription": "Send anonymous diagnostics, about once a day and once more for each new kind of failure: the system, the versions of VS Code and of the extension, where your Claude Code login was found, whether reading your usage worked, and which of these settings are on. Never a token, a usage number, a path or anything that identifies you or your machine. Nothing is sent unless VS Code's own `#telemetry.telemetryLevel#` is `all`. [What is sent, and where](https://github.com/albertobaraza/claude-limits-meter#privacy-and-security)\n\nUser settings only."
+          }
+        }
       }
     ]
   },
@@ -194,11 +227,11 @@
     "smoke": "npm run compile && node scripts/smoke.js"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "@types/vscode": "^1.125.0",
-    "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^4.1.0",
-    "playwright-core": "^1.65.0",
-    "typescript": "^7.0.2"
+    "@vscode/test-electron": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
   }
 }

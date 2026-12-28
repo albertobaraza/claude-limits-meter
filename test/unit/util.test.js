@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { renameOver, replaceFile, tmpName } = require("../../out/util.js");
+const { homeDir, renameOver, replaceFile, tmpName } = require("../../out/util.js");
 
 function makeDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "claude-util-test-"));
@@ -121,4 +121,17 @@ test("a file that stays in use is given up on: nothing thrown, the old content k
 
 test("a file whose folder is not there is not written, and nothing is thrown", async () => {
   assert.equal(await replaceFile(path.join(makeDir(), "missing", "usage.json"), "x", 0o600), false);
+});
+
+test("a user with no home folder (a container under an arbitrary uid) gets the root, not an error", () => {
+  assert.equal(homeDir(), os.homedir());
+  const real = os.homedir;
+  os.homedir = () => {
+    throw Object.assign(new Error("ENOENT: no such file or directory, uv_os_homedir"), { code: "ENOENT" });
+  };
+  try {
+    assert.equal(homeDir(), path.parse(process.cwd()).root);
+  } finally {
+    os.homedir = real;
+  }
 });

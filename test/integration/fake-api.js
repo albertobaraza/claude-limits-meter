@@ -16,6 +16,7 @@
 // Everything here is fake: the tokens are strings that only mean something to this file.
 
 const http = require("node:http");
+const { validate: validateEvent } = require("../../telemetry/server.js");
 
 const FAKE_TOKENS = {
   access: "fake-access-token",
@@ -115,6 +116,19 @@ function createFakeApi({ onRequest = () => {}, script: initialScript } = {}) {
       return true;
     }
 
+    // The telemetry endpoint, taking what the real one would (telemetry/server.js) and keeping what it was sent.
+    if (pathname === "/v1/event" && req.method === "POST") {
+      let event;
+      try {
+        event = validateEvent(JSON.parse(text));
+      } catch {
+        // not an event
+      }
+      record({ endpoint: "telemetry", body: text, headers: Object.keys(req.headers).sort(), answered: event ? 204 : 400 });
+      res.writeHead(event ? 204 : 400).end();
+      return true;
+    }
+
     if (pathname === "/v1/oauth/token" && req.method === "POST") {
       const body = JSON.parse(text || "{}");
       record({ endpoint: "token", grantType: body.grant_type, refreshToken: body.refresh_token, clientId: body.client_id, answered: 200 });
@@ -174,6 +188,7 @@ async function startFakeApi() {
     origin,
     usageUrl: `${origin}/api/oauth/usage`,
     tokenUrl: `${origin}/v1/oauth/token`,
+    telemetryUrl: `${origin}/v1/event`,
     close: () => new Promise((resolve) => (server.closeAllConnections(), server.close(resolve))),
   };
 }

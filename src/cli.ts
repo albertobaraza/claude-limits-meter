@@ -66,13 +66,22 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   return options;
 }
 
+/**
+ * Whether the window has started again since the reading was taken. What the reading says of it is then about a window
+ * that is over: no number to print, and no limit reached.
+ */
+const hasReset = (window: Usage["fiveHour"], now: number): boolean => resetMs(window.resetsAt) <= now;
+
 function windowText(label: string, window: Usage["fiveHour"], now: number): string {
+  if (hasReset(window, now)) return `${label} – (has reset)`;
   const reset = resetMs(window.resetsAt);
-  const resets = Number.isNaN(reset) ? "" : reset > now ? ` (resets in ${span(reset - now)})` : " (resets now)";
-  return `${label} ${pct(window.percent)}${resets}`;
+  return `${label} ${pct(window.percent)}${Number.isNaN(reset) ? "" : ` (resets in ${span(reset - now)})`}`;
 }
 
-/** The reading as one line: "5h 42% (resets in 2h 13m) · 7d 18% (resets in 4d 2h) · checked 44s ago". */
+/**
+ * The reading as one line: "5h 42% (resets in 2h 13m) · 7d 18% (resets in 4d 2h) · checked 44s ago". A window that has
+ * reset since reads "5h – (has reset)".
+ */
 export function readingText(usage: Usage, now: number): string {
   const age = span(now - Date.parse(usage.checkedAt));
   return `${windowText("5h", usage.fiveHour, now)} · ${windowText("7d", usage.sevenDay, now)} · checked ${age} ago`;
@@ -126,10 +135,10 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
 
   const now = deps.now();
   const reached: string[] = [];
-  if (usage && options.max5h !== undefined && usage.fiveHour.percent >= options.max5h) {
+  if (usage && options.max5h !== undefined && !hasReset(usage.fiveHour, now) && usage.fiveHour.percent >= options.max5h) {
     reached.push(`the 5-hour session is at ${pct(usage.fiveHour.percent)}, and the limit asked for is ${options.max5h}%`);
   }
-  if (usage && options.max7d !== undefined && usage.sevenDay.percent >= options.max7d) {
+  if (usage && options.max7d !== undefined && !hasReset(usage.sevenDay, now) && usage.sevenDay.percent >= options.max7d) {
     reached.push(`the 7-day week is at ${pct(usage.sevenDay.percent)}, and the limit asked for is ${options.max7d}%`);
   }
 

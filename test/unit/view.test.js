@@ -5,6 +5,7 @@ const {
   statusView,
   menuEntries,
   devView,
+  noCredentialsFile,
   escapeMarkdown,
   SETTINGS,
   WARN_PCT,
@@ -68,9 +69,9 @@ test("showResetTime puts the time until each shown window resets after its usage
   assert.equal(text(ok, { showResetTime: true, showWeekly: true }), "$(watch) 42% (2h 13m) · $(calendar) 18% (4d 2h)");
   assert.equal(text(ok, { showResetTime: false, showWeekly: true }), "$(watch) 42% · $(calendar) 18%", "the week alone");
   assert.equal(text(ok, { showResetTime: false }), "$(sparkle) 42%");
-  // It counts down with the clock it is given (the extension re-renders once a minute), down to "now" once the reset has passed.
+  // It counts down with the clock it is given (the extension re-renders once a minute), until the reset takes the number with it.
   assert.equal(text(ok, { showResetTime: true }, NOW + 2 * 60 * 60_000), "$(sparkle) 42% (13m)");
-  assert.equal(text(ok, { showResetTime: true }, NOW + 3 * 60 * 60_000), "$(sparkle) 42% (now)");
+  assert.equal(text(ok, { showResetTime: true }, NOW + 3 * 60 * 60_000), "$(sparkle) –");
   // A rate limit still shows the last reading, with its reset time.
   const limited = { status: "rateLimited", snapshot: SNAPSHOT, retryAt: NOW + 1000 };
   assert.equal(text(limited, { showResetTime: true, showWeekly: true }), "$(clock) $(watch) 42% (2h 13m) · $(calendar) 18% (4d 2h)");
@@ -101,7 +102,7 @@ test("resetTimeFormat clockTime shows the time each window resets at instead of 
   const clock = { showResetTime: true, resetTimeFormat: "clockTime" };
   assert.equal(show(ok, clock).text, "$(sparkle) 42% (12:13)");
   assert.equal(show(ok, { ...clock, showWeekly: true }).text, "$(watch) 42% (12:13) · $(calendar) 18% (Mon 03:00)");
-  assert.equal(show(ok, { ...clock, showWeekly: true }, new Date(2026, 0, 1, 12, 13).getTime()).text, "$(watch) 42% (now) · $(calendar) 18% (Mon 03:00)");
+  assert.equal(show(ok, { ...clock, showWeekly: true }, new Date(2026, 0, 1, 12, 13).getTime()).text, "$(watch) – · $(calendar) 18% (Mon 03:00)");
   const limited = { status: "rateLimited", snapshot: local, retryAt: now + 1000 };
   assert.equal(show(limited, clock).text, "$(clock) 42% (12:13)");
   // Not one or the other but nothing: the format alone shows no reset, and the time left is the default and any stray value.
@@ -316,8 +317,8 @@ test("a reading held over from before gives no number for a window that has rese
   assert.equal(at({ status: "expired", snapshot: SNAPSHOT }, later), "$(key) $(watch) – · $(calendar) 18% (3d 23h)");
   assert.equal(at({ status: "error", error: "x", snapshot: SNAPSHOT }, later), "$(error) $(watch) – · $(calendar) 18% (3d 23h)");
   assert.equal(at({ status: "rateLimited", snapshot: SNAPSHOT, retryAt: later + 1000 }, later), "$(clock) $(watch) – · $(calendar) 18% (3d 23h)");
-  // A fresh reading is shown as it came, "now" and all, until the next check a minute later brings the new window.
-  assert.equal(at({ status: "ok", snapshot: SNAPSHOT }, later), "$(watch) 42% (now) · $(calendar) 18% (3d 23h)");
+  // A good reading too: the next check may be far off (a window nobody focuses), and the old number would stand until then.
+  assert.equal(at({ status: "ok", snapshot: SNAPSHOT }, later), "$(watch) – · $(calendar) 18% (3d 23h)");
   // The hover still has the old reading in full, with when it was taken.
   assert.match(statusView({ status: "expired", snapshot: SNAPSHOT }, COMMANDS, later).markdown, /\| \$\(watch\) Session \| · \| \*\*42%\*\* \| · \| now \|/);
 });
@@ -364,6 +365,7 @@ test("the menu says Claude is rate limiting and that it retries by itself, betwe
       "$(link-external) Open Usage in Browser",
       "$(key) Open Credentials File",
       "$(gear) Settings",
+      "$(report) Report a Problem",
     ],
   );
   assert.equal(entries[2].detail, "Claude is rate limiting requests. The extension will retry automatically.");
@@ -408,13 +410,14 @@ test("the menu lists both windows with bars and reset times, when they were chec
       "$(link-external) Open Usage in Browser",
       "$(key) Open Credentials File",
       "$(gear) Settings",
+      "$(report) Report a Problem",
     ],
   );
   assert.equal(entries[0].description, `▰▰▰▰▱▱▱▱▱▱ 42%   ⏱ 2h 13m · ${SESSION_AT}`);
   assert.equal(entries[1].description, `▰▰▱▱▱▱▱▱▱▱ 18%   ⏱ 4d 2h · ${WEEK_AT}`);
   assert.equal(entries[2].description, "14:32");
   assert.equal(entries[3].separator, true);
-  assert.deepEqual(entries.filter((e) => e.action).map((e) => e.action), ["refresh", "showCharts", "openUsage", "openCredentials", "openSettings"]);
+  assert.deepEqual(entries.filter((e) => e.action).map((e) => e.action), ["refresh", "showCharts", "openUsage", "openCredentials", "openSettings", "reportProblem"]);
   assert.equal(entries[0].action, undefined, "usage lines are informational");
   assert.equal(entries[2].action, undefined, "so is the last-checked line");
 });
@@ -441,7 +444,7 @@ test("the menu explains a state that needs it, as plain text, between the usage 
   assert.equal(error.label, "$(error) Error");
   assert.equal(error.detail, "Usage fetch failed: HTTP 500", "the message as it is, not escaped for Markdown");
 
-  assert.equal(labels({ status: "ok", snapshot: SNAPSHOT }).length, 9, "an ok state needs no explanation");
+  assert.equal(labels({ status: "ok", snapshot: SNAPSHOT }).length, 10, "an ok state needs no explanation");
 });
 
 test("the hover and the menu say the same thing about a state, as Markdown in one and plain text in the other", () => {
@@ -529,4 +532,23 @@ test("a model's name is text from outside: escaped in the hover, and no icon of 
   assert.deepEqual(markdown.match(/\]\(command:[^)]*\)/g), ["](command:ext.refresh)", "](command:ext.openSettings)"], "no link of its own");
   assert.match(markdown, /Weekly \\\$\\\(trash\\\) \\\[x\\\]\\\(command:evil\\\) \\\| \\\*\\\*b\\\*\\\* \| · \| \*\*5%\*\*/);
   assert.equal(menuEntries(state, NOW)[2].label, `${WEEK_ICON} Weekly $ (trash) [x](command:evil) | **b** (7d)`);
+});
+
+test("a good reading whose window has reset since is not shown in yellow, or at all, however high it was", () => {
+  const high = { ...SNAPSHOT, fiveHour: 95 };
+  const later = NOW + 3 * 60 * 60_000; // an hour after the session reset
+  const before = statusView({ status: "ok", snapshot: high }, COMMANDS, NOW, { showResetTime: true });
+  assert.deepEqual([before.text, before.warn], ["$(sparkle) 95% (2h 13m)", true]);
+  const after = statusView({ status: "ok", snapshot: high }, COMMANDS, later, { showResetTime: true });
+  assert.deepEqual([after.text, after.warn], ["$(sparkle) –", false]);
+  // A window with no reset to go by keeps its number: there is nothing to say it is over.
+  assert.equal(statusView({ status: "ok", snapshot: { ...high, fiveHourReset: null } }, COMMANDS, later).text, "$(sparkle) 95%");
+});
+
+test("with no credentials file to open, macOS is told the login is in the Keychain, and nobody there to sign in", () => {
+  assert.equal(noCredentialsFile("/home/ana/.claude/.credentials.json", "linux"), "Could not open /home/ana/.claude/.credentials.json. Sign in to Claude Code first.");
+  assert.equal(noCredentialsFile("C:\\Users\\ana\\.claude\\.credentials.json", "win32").endsWith("Sign in to Claude Code first."), true);
+  const mac = noCredentialsFile("/Users/ana/.claude/.credentials.json", "darwin");
+  assert.match(mac, /keeps its login in the Keychain, not in a file/);
+  assert.doesNotMatch(mac, /Sign in/);
 });
