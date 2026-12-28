@@ -210,5 +210,10 @@ test("sending never throws: an endpoint that refuses, is down, redirects or does
 test("the module can read no login, and its address is none or the one Cloud Run endpoint", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "..", "out", "telemetry.js"), "utf8");
   assert.deepEqual([...source.matchAll(/require\("([^"]+)"\)/g)].map((m) => m[1]), []);
-  assert.match(TELEMETRY_URL, /^$|^https:\/\/claude-limits-meter-telemetry-[a-z0-9-]+\.run\.app\/v1\/event$/);
+  // Cloud Run gives a service two addresses, <service>-<hash>-<region>.a.run.app and <service>-<number>.<region>.run.app.
+  const address = /^https:\/\/claude-limits-meter-telemetry-[a-z0-9-]+(\.[a-z0-9-]+)?\.run\.app\/v1\/event$/;
+  assert.match("https://claude-limits-meter-telemetry-abc123xyz-uc.a.run.app/v1/event", address);
+  assert.match("https://claude-limits-meter-telemetry-123456789012.us-central1.run.app/v1/event", address);
+  assert.doesNotMatch("https://claude-limits-meter-telemetry-abc.run.app.example.com/v1/event", address);
+  if (TELEMETRY_URL !== "") assert.match(TELEMETRY_URL, address);
 });
