@@ -133,14 +133,15 @@ interface OAuthCreds {
   expiresAt?: number; // epoch ms
 }
 
-export interface UsageWindow {
+export interface UsageAnswerWindow {
   utilization?: number;
   resets_at?: string | null;
 }
 
-export interface Usage {
-  five_hour?: UsageWindow;
-  seven_day?: UsageWindow;
+/** The usage endpoint's answer, as far as it is read here (breakdown.ts reads the rest). */
+export interface UsageAnswer {
+  five_hour?: UsageAnswerWindow;
+  seven_day?: UsageAnswerWindow;
 }
 
 export type TokenResult =
@@ -429,7 +430,7 @@ export class ClaudeClient {
     return "saved"; // nothing was overwritten; the login is kept in memory
   }
 
-  async fetchUsage(token: string): Promise<Usage> {
+  async fetchUsage(token: string): Promise<UsageAnswer> {
     const res = await fetch(this.opts.usageUrl, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -445,7 +446,7 @@ export class ClaudeClient {
     const data = await readJson(res, what);
     // `{}` is not a reading of 0%: an answer with neither window in it is not the usage answer.
     if (!isObject(data) || (!("five_hour" in data) && !("seven_day" in data))) throw new BadResponseError(what);
-    return data as Usage;
+    return data as UsageAnswer;
   }
 }
 

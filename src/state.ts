@@ -52,8 +52,8 @@ export const DEFAULT_BACKOFF_MS = 2 * 60_000;
 export const MAX_BACKOFF_MS = 30 * 60_000;
 
 /** One check a minute at most: Claude's usage endpoint answers 429 to anything faster for long. */
-export const MIN_POLL_SECONDS = 60;
-export const DEFAULT_POLL_SECONDS = 60;
+const MIN_POLL_SECONDS = 60;
+const DEFAULT_POLL_SECONDS = 60;
 /** A day: far above any useful interval, and far below the longest delay a timer can hold. */
 export const MAX_POLL_SECONDS = 24 * 60 * 60;
 /** `setTimeout` runs a delay above this (2^31-1 ms, about 24.8 days) after 1 ms instead. */
