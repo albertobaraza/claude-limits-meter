@@ -51,6 +51,14 @@
     }
   },
   "main": "./out/extension.js",
+  "files": [
+    "out/*.js",
+    "images/icon.png",
+    "images/charts.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "contributes": {
     "commands": [
       {
