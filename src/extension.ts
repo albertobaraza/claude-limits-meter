@@ -22,7 +22,7 @@ import {
   userSetting,
   type State,
 } from "./state";
-import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, statusView, type ResetTimeFormat } from "./view";
+import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, noCredentialsFile, statusView, type ResetTimeFormat } from "./view";
 
 const CMD_MENU = `${SETTINGS}.showMenu`;
 const CMD_REFRESH = `${SETTINGS}.refresh`;
@@ -431,7 +431,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     try {
       await vscode.window.showTextDocument(vscode.Uri.file(CREDS_PATH));
     } catch {
-      vscode.window.showErrorMessage(`Could not open ${CREDS_PATH}. Sign in to Claude Code first.`);
+      vscode.window.showErrorMessage(noCredentialsFile(CREDS_PATH, process.platform));
     }
   }
 

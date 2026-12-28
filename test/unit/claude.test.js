@@ -505,10 +505,10 @@ test("an expired Keychain login is never refreshed by us, even with refreshing o
   srv.close();
 });
 
-test("garbage from the Keychain is ignored", async () => {
+test("garbage from the Keychain is ignored, and is no proof that the login is gone", async () => {
   const srv = await mockServer();
   const { client } = makeClient("/nonexistent/creds.json", srv.base, { platform: "darwin", exec: async () => "not json" });
-  assert.deepEqual(await client.getToken(), { kind: "none" });
+  assert.deepEqual(await client.getToken(), { kind: "none", unsure: true });
   srv.close();
 });
 
@@ -859,5 +859,31 @@ test("the Keychain switch makes `security` fail without running anything, so a t
   const token = await client.getToken();
   assert.deepEqual(token, { kind: "ok", token: FRESH.accessToken }, "falls through to the credentials file");
   await assert.rejects(exec("security", ["find-generic-password"]), (e) => /switched off in tests/.test(e.message) && e.code === 44, "and says what a Keychain with no item says");
+  srv.close();
+});
+
+test("with no login anywhere, macOS says whether the Keychain answered: only one that holds none makes it sure", async () => {
+  const srv = await mockServer();
+  const missing = path.join(os.tmpdir(), "does-not-exist", "creds.json");
+  const at = (exec) => makeClient(missing, srv.base, { platform: "darwin", exec }).client.getToken();
+  assert.deepEqual(await at(async () => { throw notFound(); }), { kind: "none" });
+  const locked = async () => { throw Object.assign(new Error("User interaction is not allowed."), { code: 36 }); };
+  assert.deepEqual(await at(locked), { kind: "none", unsure: true });
+  assert.deepEqual(await at(async () => "not a login"), { kind: "none", unsure: true }, "an item it could not read is still an item");
+  srv.close();
+});
+
+test("a credentials file that is there and cannot be read is not a login that is gone; a missing one, or one with no login in it, is", async () => {
+  const srv = await mockServer();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-creds-"));
+  const at = (name, content) => {
+    const file = path.join(dir, name);
+    if (content !== undefined) fs.writeFileSync(file, content);
+    return makeClient(file, srv.base).client.getToken();
+  };
+  assert.deepEqual(await at("missing.json"), { kind: "none" });
+  assert.deepEqual(await at("logged-out.json", JSON.stringify({ mcpOAuth: {} })), { kind: "none" }, "what a logout leaves");
+  assert.deepEqual(await at("half-written.json", '{"claudeAiOauth":{"accessTok'), { kind: "none", unsure: true });
+  assert.deepEqual(await makeClient(dir, srv.base).client.getToken(), { kind: "none", unsure: true }, "a folder: read fails, and not with ENOENT");
   srv.close();
 });

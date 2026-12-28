@@ -710,3 +710,16 @@ test("a window that only follows notices that its login was renewed, and follows
   assert.equal(await follow(peeking("a-third"), HERE, store), undefined);
   assert.equal(await follow(peeking("renewed"), { status: "loading" }, store), undefined);
 });
+
+test("a login that is gone takes what the windows shared with it: the reading and the charts' history are not kept", async () => {
+  const store = memoryStore({ [LOGIN]: { snapshot: READING, history: { fiveHour: { resetsAt: NOW + 1, runs: [{ from: NOW, to: NOW, pct: 1, gap: false }] } } } });
+  assert.deepEqual(await asked(counting({ token: { kind: "none" } }), OLD, store), { status: "noCreds" });
+  assert.deepEqual(store.records, {});
+});
+
+test("a Keychain that did not answer is no proof the login is gone: nothing shared is thrown away", async () => {
+  const store = memoryStore({ [LOGIN]: { snapshot: READING } });
+  const before = structuredClone(store.records);
+  assert.deepEqual(await asked(counting({ token: { kind: "none", unsure: true } }), OLD, store), { status: "noCreds" });
+  assert.deepEqual(store.records, before);
+});

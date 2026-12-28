@@ -140,15 +140,14 @@ interface WindowUsage {
 
 /**
  * The 5-hour session and the 7-day week as the status-bar text gives them, from the reading the state holds, or undefined
- * for a window with no number to give. Only ok's reading is fresh: one held over from before (an expired login, a rate
- * limit, a failed check) says nothing any more about a window that has reset since it was taken, so that window is left
- * without a number, as in a state with no reading at all.
+ * for a window with no number to give. A reading says nothing any more about a window that has reset since it was taken,
+ * so that window is left without a number, as in a state with no reading at all. That holds for a good reading too: the
+ * next check may be far off (a window nobody focuses, a long interval), and the old number would stand, in yellow.
  */
 function shownWindows(state: State, now: number): [WindowUsage | undefined, WindowUsage | undefined] {
   const s = state.snapshot;
   if (!s) return [undefined, undefined];
-  const held = state.status !== "ok";
-  const one = (used: number, reset: string | null | undefined) => (held && resetMs(reset) <= now ? undefined : { used, reset });
+  const one = (used: number, reset: string | null | undefined) => (resetMs(reset) <= now ? undefined : { used, reset });
   return [one(s.fiveHour, s.fiveHourReset), one(s.sevenDay, s.sevenDayReset)];
 }
 
@@ -305,6 +304,16 @@ export function statusView(
   // Coloured by the numbers the text shows (the week's whether or not it is in the text), never by one it leaves out.
   const warn = shownWindows(state, now).some((w) => w !== undefined && w.used >= WARN_PCT);
   return { text: statusText(state, now, options), markdown, warn, accessibility: accessibilityLabel(state, now, options.resetTimeFormat) };
+}
+
+/**
+ * What *Open Credentials File* says when there is no file to open. On macOS that is the usual case for somebody who is
+ * signed in: Claude Code keeps the login in the Keychain there, so "sign in first" would be wrong.
+ */
+export function noCredentialsFile(file: string, platform: NodeJS.Platform): string {
+  return platform === "darwin"
+    ? `Could not open ${file}. On macOS Claude Code keeps its login in the Keychain, not in a file.`
+    : `Could not open ${file}. Sign in to Claude Code first.`;
 }
 
 /** The view of a development build (F5 or a test host), marked so it is not mistaken for the installed extension. */

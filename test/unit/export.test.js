@@ -58,6 +58,20 @@ test("with nothing passed, the folder is this machine's own and absolute", () =>
   assert.equal(path.basename(dir), "claude-limits-meter");
 });
 
+test("a machine with no home folder still has a folder to name: the extension starts there too", () => {
+  const real = os.homedir;
+  os.homedir = () => {
+    throw Object.assign(new Error("ENOENT: no such file or directory, uv_os_homedir"), { code: "ENOENT" });
+  };
+  try {
+    const dir = stateDir();
+    assert.ok(path.isAbsolute(dir), dir);
+    assert.equal(path.basename(dir), "claude-limits-meter");
+  } finally {
+    os.homedir = real;
+  }
+});
+
 // ── the usage file ──
 
 test("a reading becomes a usage file with no trace of the login", () => {

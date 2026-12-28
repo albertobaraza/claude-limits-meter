@@ -303,8 +303,13 @@ export async function check(
   };
   try {
     const result = await client.getToken();
-    // The reading belonged to a login that is gone (a logout, or an account that is about to be replaced): not shown any more.
-    if (result.kind === "none") return { status: "noCreds" };
+    // The reading belonged to a login that is gone (a logout, or an account that is about to be replaced): not shown any
+    // more, and not kept: what the windows share (the reading, the charts' history) goes with it, as the usage file does.
+    // Unless the answer is not sure (see `TokenResult`): a Keychain that is locked for a moment must not cost the history.
+    if (result.kind === "none") {
+      if (!result.unsure) await sharing?.store.clear();
+      return { status: "noCreds" };
+    }
     if (result.kind === "expired") return tagged({ status: "expired", snapshot });
 
     login = loginId(result.token);

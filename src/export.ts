@@ -10,10 +10,9 @@
 // find, and holds the reading alone.
 
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { Snapshot, Status } from "./state";
-import { isNumber, isObject, replaceFile } from "./util";
+import { homeDir, isNumber, isObject, replaceFile } from "./util";
 
 const FOLDER = "claude-limits-meter";
 const USAGE_FILE = "usage.json";
@@ -55,7 +54,7 @@ export interface Place {
  * `~/.local/state/claude-limits-meter` unless set otherwise) on Linux, WSL and remote hosts. A variable that is not an
  * absolute path is not believed, as the XDG specification asks.
  */
-export function stateDir(place: Place = { platform: process.platform, env: process.env, home: os.homedir() }): string {
+export function stateDir(place: Place = { platform: process.platform, env: process.env, home: homeDir() }): string {
   const { platform, env, home } = place;
   if (platform === "win32") {
     const p = path.win32;
