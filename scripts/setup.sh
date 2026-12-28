@@ -9,12 +9,11 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
 
 if ! command -v node &> /dev/null; then
-    echo "  [!!] Node.js not found. Install Node 22 or newer, then re-run this script." >&2
+    echo "  [!!] Node.js not found. Install Node 24.5 or newer, then re-run this script." >&2
     exit 1
 fi
-NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-    echo "  [!!] Node $(node --version) is too old: the tests need Node 22 or newer (glob arguments to node --test)." >&2
+if ! node -e "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 24 || (major === 24 && minor >= 5) ? 0 : 1)"; then
+    echo "  [!!] Node $(node --version) is too old: the tests need Node 24.5 or newer (the VS Code test runner)." >&2
     exit 1
 fi
 echo "  [ok] Node $(node --version)"
