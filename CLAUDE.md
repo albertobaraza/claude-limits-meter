@@ -43,7 +43,7 @@ from here without stripping them first**, or it installs into the developer's ow
 
 ## Architecture
 
-Thirteen modules in `src/`, all but `extension.ts` free of any `vscode` import, so plain node tests them. Each one's
+Fourteen modules in `src/`, all but `extension.ts` free of any `vscode` import, so plain node tests them. Each one's
 header comment says what it holds and why; this is the map:
 
 - **`claude.ts`**: the login (macOS Keychain, then `~/.claude/.credentials.json`; the file only on Linux, Windows, WSL
@@ -76,6 +76,11 @@ header comment says what it holds and why; this is the map:
   arguments, which is how the tests drive it.
 - **`report.ts`**: *Report a Problem*'s Markdown: versions, the system, where the login was found, the state, the
   settings and the last log lines, with the home folder written `~` and no usage numbers. It sends nothing.
+- **`telemetry.ts`**: the anonymous event (system, versions, where the login was found, whether a check worked), when
+  one is due (once a day, and once per new failure), when sending is allowed, and the sender. **Inert for now:**
+  `TELEMETRY_URL` is empty until the endpoint in `telemetry/` (a dependency-free server for Cloud Run, not in the
+  package) is deployed, and with no address nothing is sent and no notice is shown. The day it is set, the rules below
+  and the README's "Privacy and security" change with it.
 - **`extension.ts`**: the VS Code glue only: the status-bar item, the timer (skipped while the window is unfocused unless `checkWhenUnfocused` is on), the
   charts' webview tab and view, the commands, the settings and answering a program's request. Keep logic out of it: it
   is covered by the integration test, not the unit tests.

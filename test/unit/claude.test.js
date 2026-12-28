@@ -904,3 +904,12 @@ test("the client remembers where it found the login last, for the problem report
   assert.equal(await seen(missing, { platform: "darwin", exec: async () => { throw new Error("locked"); } }), "unsure");
   srv.close();
 });
+
+test("a test host's telemetry goes to the loopback or nowhere, like its API", () => {
+  const name = c.TEST_ENV.telemetryUrl;
+  assert.equal(c.testTelemetryUrl({}), "");
+  assert.equal(c.testTelemetryUrl({ [name]: "http://127.0.0.1:4010/v1/event" }), "http://127.0.0.1:4010/v1/event");
+  for (const url of ["https://127.0.0.1:4010/v1/event", "http://telemetry.example/v1/event", "http://127.0.0.1.example.com/v1/event", "nonsense"]) {
+    assert.throws(() => c.testTelemetryUrl({ [name]: url }), /must be an http URL on 127\.0\.0\.1, localhost or \[::1\]/, url);
+  }
+});

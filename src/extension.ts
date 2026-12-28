@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { chartMessage, chartPage } from "./chart";
-import { CREDS_PATH, ClaudeClient, SafeError, clientIdLookup, defaultOptions, testOverrides } from "./claude";
+import { CREDS_PATH, ClaudeClient, SafeError, clientIdLookup, defaultOptions, testOverrides, testTelemetryUrl } from "./claude";
 import { UsageExport, stateDir } from "./export";
 import { ISSUES_URL, OPEN_ISSUE, problemReport, reportNotice } from "./report";
 import { FileSharedStore, watchFile } from "./shared";
@@ -24,6 +24,17 @@ import {
   userSetting,
   type State,
 } from "./state";
+import {
+  NOTICE,
+  NOTICE_DETAILS,
+  NOTICE_TURN_OFF,
+  TELEMETRY_URL,
+  dueEvent,
+  sendEvent,
+  telemetryAllowed,
+  telemetryWanted,
+  type Facts,
+} from "./telemetry";
 import { homeDir } from "./util";
 import { SETTINGS, USAGE_PAGE_URL, devView, menuEntries, noCredentialsFile, statusView, type ResetTimeFormat } from "./view";
 
@@ -63,7 +74,13 @@ export interface TestApi {
   chartsViewPage(): string | undefined;
   /** The last lines written to the Output channel, oldest first: a test run has no channel to read when a step fails. */
   logLines(): string[];
+  /** Makes the telemetry notice look `ms` older than it is: nothing is sent for ten minutes after it, and a test cannot wait. */
+  ageTelemetryNotice(ms: number): Promise<void>;
 }
+
+/** Where the telemetry's two facts are kept, in the extension's own state: when the notice went up, and what was sent today. */
+const TELEMETRY_NOTICE_AT = "telemetry.noticeAt";
+const TELEMETRY_SENT = "telemetry.sent";
 
 /** How many log lines are kept in memory, for the problem report and, in a test, `TestApi.logLines`. */
 const LOG_LINES_KEPT = 500;
@@ -287,6 +304,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       lastPollAt = Date.now(); // the end, not the start: see `checkAllowedAt`
       if (disposed) return;
       render();
+      void sendTelemetry(); // not waited for: an endpoint that is slow or down holds nothing back
       if (commandLineHeld) {
         const { restored, newFolder } = await exported.hold(cliPath);
         // Something removed what this window keeps there (a version before the marks, or a window that raced this one at
@@ -422,6 +440,58 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     if (commandLineOn && !disposed) await publishUsage();
   }
 
+  // ── telemetry (telemetry.ts) ──
+  // The installed extension sends to its one fixed address, a test host to its fake on the loopback (see TEST_ENV), and a
+  // development build to nobody.
+  const telemetryUrl =
+    context.extensionMode === vscode.ExtensionMode.Production
+      ? TELEMETRY_URL
+      : context.extensionMode === vscode.ExtensionMode.Test
+        ? testTelemetryUrl(process.env)
+        : "";
+  // The user's own switch, like the other settings that decide what leaves or changes this machine: a workspace's is ignored.
+  const telemetry = () => ({ url: telemetryUrl, vscodeTelemetry: vscode.env.isTelemetryEnabled, setting: userOnly<unknown>("telemetry", true) });
+
+  /** Every setting the manifest declares, by its short name, as VS Code gives it now. */
+  function settingsNow(): Record<string, unknown> {
+    const sections: { properties?: Record<string, unknown> }[] = context.extension.packageJSON.contributes?.configuration ?? [];
+    const keys = sections.flatMap((section) => Object.keys(section.properties ?? {})).map((key) => key.slice(SETTINGS.length + 1));
+    return Object.fromEntries(keys.map((key) => [key, cfg().get<unknown>(key)]));
+  }
+
+  /** What the problem report and a telemetry event are both made from. */
+  const facts = (): Facts => ({
+    extension: String(context.extension.packageJSON.version),
+    vscode: vscode.version,
+    platform: process.platform,
+    arch: process.arch,
+    remote: vscode.env.remoteName,
+    login: client.loginSeen,
+    state,
+    settings: settingsNow(),
+  });
+
+  /** Says once, before anything is sent, that something will be, with the way to switch it off. */
+  function showTelemetryNotice() {
+    if (!telemetryWanted(telemetry()) || context.globalState.get(TELEMETRY_NOTICE_AT) !== undefined) return;
+    void context.globalState.update(TELEMETRY_NOTICE_AT, Date.now());
+    void vscode.window.showInformationMessage(NOTICE, NOTICE_TURN_OFF, NOTICE_DETAILS).then((picked) => {
+      if (picked === NOTICE_TURN_OFF) return cfg().update("telemetry", false, vscode.ConfigurationTarget.Global);
+      if (picked === NOTICE_DETAILS) return vscode.commands.executeCommand("workbench.action.openSettings", `@id:${SETTINGS}.telemetry`);
+      return undefined;
+    });
+  }
+
+  /** After a check: the day's event, or a failure not told yet, if one is due and sending is allowed. What went is in the log. */
+  async function sendTelemetry() {
+    if (!telemetryAllowed({ ...telemetry(), noticeAt: context.globalState.get(TELEMETRY_NOTICE_AT), now: Date.now() })) return;
+    const due = dueEvent(facts(), context.globalState.get(TELEMETRY_SENT), Date.now());
+    if (!due) return;
+    await context.globalState.update(TELEMETRY_SENT, due.sent); // first: an event is not sent twice, and never tried again
+    const taken = await sendEvent(telemetryUrl, due.event);
+    logLine(`Telemetry ${taken ? "sent" : "not taken by the endpoint"}: ${JSON.stringify(due.event)}`);
+  }
+
   // ── commands ──
   /**
    * Claude's own usage page, in the user's browser. `openExternal` hands it to the machine the window is shown on, so it also
@@ -450,22 +520,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
    * by pasting it into an issue: the extension only hands the fixed `ISSUES_URL` to the browser, and only when asked.
    */
   async function reportProblem() {
-    // Every setting the manifest declares, so that a new one is in the report without a line here.
-    const sections: { properties?: Record<string, unknown> }[] = context.extension.packageJSON.contributes?.configuration ?? [];
-    const keys = sections.flatMap((section) => Object.keys(section.properties ?? {})).map((key) => key.slice(SETTINGS.length + 1));
-    const text = problemReport({
-      extension: String(context.extension.packageJSON.version),
-      vscode: vscode.version,
-      platform: process.platform,
-      arch: process.arch,
-      remote: vscode.env.remoteName,
-      login: client.loginSeen,
-      state,
-      settings: Object.fromEntries(keys.map((key) => [key, cfg().get<unknown>(key)])),
-      log: logged,
-      home: homeDir(),
-      now: Date.now(),
-    });
+    const text = problemReport({ ...facts(), log: logged, home: homeDir(), now: Date.now() });
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: "markdown", content: text }));
     const copied = await vscode.env.clipboard.writeText(text).then(
       () => true,
@@ -528,6 +583,7 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
       if (e.affectsConfiguration(`${SETTINGS}.pollIntervalSeconds`)) schedule();
       if (["showWeekly", "showResetTime", "resetTimeFormat"].some((k) => e.affectsConfiguration(`${SETTINGS}.${k}`))) render();
       if (e.affectsConfiguration(`${SETTINGS}.commandLine`)) void applyCommandLine();
+      if (e.affectsConfiguration(`${SETTINGS}.telemetry`)) showTelemetryNotice();
       if (e.affectsConfiguration(`${SETTINGS}.refreshExpiredToken`)) {
         // Only the user's own value counts (see userOnly): a repository rewriting its settings file is not a reason to check.
         const on = userFlag("refreshExpiredToken");
@@ -537,10 +593,12 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
         }
       }
     }),
+    vscode.env.onDidChangeTelemetryEnabled(() => showTelemetryNotice()),
   );
 
   render();
   item.show();
+  showTelemetryNotice();
   void poll(intervalMs(), firstCheckDelayMs(vscode.window.state.focused)).then(schedule);
   void applyCommandLine();
 
@@ -565,6 +623,9 @@ export function activate(context: vscode.ExtensionContext): TestApi | undefined 
     chartsPage: () => charts?.webview.html,
     chartsViewPage: () => chartsView?.webview.html,
     logLines: () => [...logged],
+    ageTelemetryNotice: async (ms) => {
+      await context.globalState.update(TELEMETRY_NOTICE_AT, context.globalState.get<number>(TELEMETRY_NOTICE_AT, Date.now()) - ms);
+    },
   };
 }
 

@@ -36,6 +36,7 @@ async function main() {
         ...homeEnv(scratch),
         [TEST_ENV.usageUrl]: api.usageUrl,
         [TEST_ENV.tokenUrl]: api.tokenUrl,
+        [TEST_ENV.telemetryUrl]: api.telemetryUrl,
         [TEST_ENV.noKeychain]: "1", // on macOS, never ask the real Keychain for a login
       },
       launchArgs: [...launchArgs(scratch), "--disable-extensions"],

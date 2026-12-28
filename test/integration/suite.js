@@ -74,6 +74,18 @@ async function eventually(what, ok, within = 10_000) {
   assert.ok(await ok(), `${what}: not within ${within} ms`);
 }
 
+/** The telemetry events the fake endpoint was sent since the fake's log was last forgotten. */
+const telemetrySent = async () => (await requests()).filter((r) => r.endpoint === "telemetry");
+
+/** Waits for an event to arrive (it is sent after a check, and not waited for) and returns all that did. */
+async function telemetryArrives() {
+  await eventually("a telemetry event", async () => (await telemetrySent()).length > 0);
+  return telemetrySent();
+}
+
+/** Long enough for an event that was going to be sent to have arrived. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 500));
+
 /**
  * Another window of this machine, played by writing the file the windows share (src/shared.ts) under the login this one
  * has: what it would have left there after a check of its own.
@@ -118,6 +130,7 @@ const checks = {
     assert.equal(cfg.get("refreshExpiredToken"), false, "refreshing a login must stay opt-in");
     assert.equal(cfg.get("clientId"), "");
     assert.equal(cfg.get("commandLine"), false, "nothing is written for other programs unless asked");
+    assert.equal(cfg.get("telemetry"), true);
   },
 
   // ── no login yet: the throwaway HOME starts empty ──
@@ -588,6 +601,65 @@ const checks = {
     await eventually("the folder to go", () => !fs.existsSync(dir));
     await checked();
     assert.equal(fs.existsSync(dir), false, "and a check does not bring it back");
+  },
+
+  // ── telemetry: last, since from here on a failing state would send an event of its own ──
+
+  async "the notice went up when the window opened, and in its first ten minutes nothing is sent"() {
+    await answer(200, { body: reading(30, 10) });
+    await forgetRequests();
+    await checked();
+    await settled();
+    assert.deepEqual(await telemetrySent(), []);
+  },
+
+  async "ten minutes after the notice, the day's event goes: the system and whether it worked, and nothing of the login or the usage"() {
+    await api.ageTelemetryNotice(11 * 60_000);
+    await forgetRequests();
+    await checked();
+    const [sent, ...more] = await telemetryArrives();
+    assert.deepEqual(more, [], "one event");
+    assert.equal(sent.answered, 204, "the endpoint's own rule takes it");
+    const event = JSON.parse(sent.body);
+    assert.deepEqual(
+      { event: event.event, platform: event.platform, login: event.login, status: event.status, extension: event.extension },
+      { event: "daily", platform: process.platform, login: "file", status: "ok", extension: vscode.extensions.getExtension(EXTENSION_ID).packageJSON.version },
+    );
+    assert.deepEqual(Object.keys(event).sort(), ["arch", "event", "extension", "login", "platform", "remote", "settings", "status", "v", "vscode"]);
+    for (const token of Object.values(FAKE_TOKENS)) assert.ok(!sent.body.includes(token), "a token must not be in an event");
+    assert.ok(!sent.headers.includes("authorization") && !sent.headers.includes("cookie"), "nothing that says who sends it");
+    assertIn(api.logLines().join("\n"), `Telemetry sent: ${sent.body}`, "the log, which shows what went");
+  },
+
+  async "the same day, another good check sends nothing more, and a failure is told once"() {
+    await forgetRequests();
+    await checked();
+    await settled();
+    assert.deepEqual(await telemetrySent(), []);
+
+    await answer(500, { body: { error: "boom" } });
+    await checked();
+    const [problem] = await telemetryArrives();
+    assert.deepEqual([JSON.parse(problem.body).event, JSON.parse(problem.body).error], ["problem", "http-500"]);
+    await forgetRequests();
+    await checked();
+    await settled();
+    assert.deepEqual(await telemetrySent(), [], "the same failure is not told twice");
+  },
+
+  async "switched off in the User settings, nothing is sent, whatever fails next"() {
+    const cfg = vscode.workspace.getConfiguration("claudeLimitsMeter");
+    await cfg.update("telemetry", false, vscode.ConfigurationTarget.Global);
+    try {
+      await forgetRequests();
+      await answer(502, { body: {} });
+      await checked();
+      await settled();
+      assert.deepEqual(await telemetrySent(), []);
+    } finally {
+      await cfg.update("telemetry", undefined, vscode.ConfigurationTarget.Global);
+      await answer(200, { body: reading(30, 10) });
+    }
   },
 
   async "changing the poll interval is accepted"() {

@@ -81,6 +81,8 @@ export const TEST_ENV = {
   tokenUrl: "CLAUDE_LIMITS_METER_TEST_TOKEN_URL",
   /** Any non-empty value: never run `security`, so a test on macOS cannot read a real login. */
   noKeychain: "CLAUDE_LIMITS_METER_TEST_NO_KEYCHAIN",
+  /** Where a test host's telemetry goes (see telemetry.ts); without it a test host sends none. */
+  telemetryUrl: "CLAUDE_LIMITS_METER_TEST_TELEMETRY_URL",
 } as const;
 
 /**
@@ -113,6 +115,12 @@ export function testOverrides(env: NodeJS.ProcessEnv): Partial<Pick<ClaudeOption
     out.exec = () => Promise.reject(Object.assign(new Error("the Keychain is switched off in tests"), { code: SECURITY_ITEM_NOT_FOUND }));
   }
   return out;
+}
+
+/** The address a test host's telemetry goes to, or "" for none. Loopback only, like the rest: it throws on any other. */
+export function testTelemetryUrl(env: NodeJS.ProcessEnv): string {
+  const url = env[TEST_ENV.telemetryUrl];
+  return url ? loopbackUrl(TEST_ENV.telemetryUrl, url) : "";
 }
 
 interface OAuthCreds {
