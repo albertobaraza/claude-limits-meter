@@ -21,11 +21,12 @@ updates:
     patterns:
       - "*"
 
-  # The images the local Docker runs are built from (test/ui, test/live): not what users get, but what the tests run on.
+  # The images of the local Docker runs (test/ui, test/live) and of the telemetry endpoint: not what users get.
   - package-ecosystem: docker
     directories:
       - /test/ui
       - /test/live
+      - /telemetry
     multi-ecosystem-group: weekly
     patterns:
       - "*"
