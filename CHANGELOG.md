@@ -8,6 +8,7 @@ All notable changes to this extension are documented here, following
 
 ### Added
 
+- **Claude Limits Meter: Report a Problem**, also in the click menu, writes what we need to help you: your system, the versions of VS Code and of the extension, where your Claude Code login was found, the state the extension is in, your settings and its last log lines. It holds no token and no usage numbers, and your home folder is written `~`. The report is shown and copied to the clipboard, with a button that opens a new issue on GitHub to paste it into: nothing is sent unless you send it.
 - **`claudeLimitsMeter.checkWhenUnfocused`**: keep checking while the VS Code window is not focused, at the same interval. For when you use Claude Code in a terminal outside VS Code and want the status bar to keep up. It is off by default, since it asks Claude as often in the background as in the foreground.
 
 ### Fixed
