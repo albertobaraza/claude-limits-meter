@@ -26,22 +26,29 @@ which does hold the address, out of storage. Entries are deleted after 30 days, 
 
 ## Deploying it
 
-It needs a Google Cloud project of its own, with billing enabled, and the `gcloud` command signed in
-(`gcloud auth login`):
+It needs the `gcloud` command, signed in with an account that may create projects, and a project id nobody in Google
+Cloud has taken:
 
 ```bash
-gcloud projects create <project-id>
-gcloud billing projects link <project-id> --billing-account <account-id>
+gcloud auth login
 telemetry/deploy.sh <project-id>          # europe-west1; a second argument names another region
 ```
 
-The script enables the services Cloud Run needs, deploys the server from this folder (no instance while nobody calls,
-one at most, so a flood of requests cannot run up a bill), keeps the request log out of storage, and prints the
-address. That address goes into `TELEMETRY_URL` in [`src/telemetry.ts`](../src/telemetry.ts): while it is empty the
-extension sends nothing. Running the script again deploys a new revision and changes nothing else.
+The script creates what is not there yet and leaves what is, so it is also how a change to the server is deployed:
+
+1. The project, one of its own, and its billing: Cloud Run needs a billing account even inside the free allowances.
+   With several open accounts it stops and lists them; `BILLING_ACCOUNT=<id>` in front names the one.
+2. The services Cloud Run needs, and the server, built from this folder: no instance while nobody calls and one at
+   most, so a flood of requests cannot run up a bill.
+3. The exclusion that keeps the request log out of storage.
+4. A budget alert: a mail to the billing account's administrators at half of 5 a month, in the account's currency, and
+   at all of it (`BUDGET=<amount>` for another, `BUDGET=0` for none). It warns and stops nothing.
+
+It ends by printing the address, which goes into `TELEMETRY_URL` in [`src/telemetry.ts`](../src/telemetry.ts): while it
+is empty the extension sends nothing.
 
 At this size it should stay inside the free allowances of Cloud Run, Cloud Build, Artifact Registry and Cloud Logging;
-check the current prices, and set a budget alert on the project to hear of it if it ever does not.
+check the current prices.
 
 ## Reading the events
 
