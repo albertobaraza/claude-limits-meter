@@ -26,29 +26,30 @@ which does hold the address, out of storage. Entries are deleted after 30 days, 
 
 ## Deploying it
 
-It needs the `gcloud` command, signed in with an account that may create projects, and a project id nobody in Google
-Cloud has taken:
+[`deploy.sh`](deploy.sh) does it with `my-gcp`, the owner's own tool for Cloud Run (a private repository, wanted as a
+checkout beside this one, or wherever `MY_GCP_PATH` says), signed in to `gcloud`. [`deploy.env`](deploy.env) says where
+and how, and names no project and no account: those four values are this deployment's own and go in `telemetry/.env`,
+which is never committed.
 
-```bash
-gcloud auth login
-telemetry/deploy.sh <project-id>          # europe-west1; a second argument names another region
-```
+1. In the console, a billing account for this project alone. Nothing else makes one, and a guard that can unlink only
+   this project's billing needs an account no other project is on.
+2. `telemetry/.env`, with the four values `deploy.env` lists: the project's id, that billing account's, the project the
+   budget guard lives in, and the budget.
+3. `telemetry/deploy.sh guard`, once: it lets the shared budget guard read the budgets of that account.
+4. `telemetry/deploy.sh`. It creates what is not there yet and leaves what is, so it is also how a change to the server
+   is deployed:
+   - the project, linked to its billing account, and the services Cloud Run needs;
+   - the two accounts the server runs and is built as, which hold nothing else in the project;
+   - the budget, which is a limit: when the project has spent it, the guard unlinks its billing and the endpoint stops
+     answering. The extension never waits for it and never tries again, so its users notice nothing;
+   - the exclusion that keeps the request log out of storage, after checking that the guard can read the budget;
+   - the server, built from this folder: no instance while nobody calls and one at most.
 
-The script creates what is not there yet and leaves what is, so it is also how a change to the server is deployed:
-
-1. The project, one of its own, and its billing: Cloud Run needs a billing account even inside the free allowances.
-   With several open accounts it stops and lists them; `BILLING_ACCOUNT=<id>` in front names the one.
-2. The services Cloud Run needs, and the server, built from this folder: no instance while nobody calls and one at
-   most, so a flood of requests cannot run up a bill.
-3. The exclusion that keeps the request log out of storage.
-4. A budget alert: a mail to the billing account's administrators at half of 5 a month, in the account's currency, and
-   at all of it (`BUDGET=<amount>` for another, `BUDGET=0` for none). It warns and stops nothing.
-
-It ends by printing the address, which goes into `TELEMETRY_URL` in [`src/telemetry.ts`](../src/telemetry.ts): while it
-is empty the extension sends nothing.
+It ends with the service's address. That address, followed by `/v1/event`, goes into `TELEMETRY_URL` in
+[`src/telemetry.ts`](../src/telemetry.ts): while it is empty the extension sends nothing.
 
 At this size it should stay inside the free allowances of Cloud Run, Cloud Build, Artifact Registry and Cloud Logging;
-check the current prices.
+check the current prices. `telemetry/deploy.sh logs -f` follows the service.
 
 ## Reading the events
 
